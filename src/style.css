@@ -126,8 +126,10 @@
   .screen-controls #mute { right: max(2%, env(safe-area-inset-right)); }
   /* 暫停鈕往下移，讓出右上給「全螢幕」鈕；仍在右手拇指往上伸就按得到、又不會誤觸的位置。 */
   .screen-controls #touch-pause { top: 27%; right: max(2%, env(safe-area-inset-right)); }
+  /* [舊代碼備查 2026-12-04] padding: 0 max(3%, …right) max(4%, …bottom) max(3%, …left);
+     製作者試玩：按鈕「最好往右下角移動」。右、下邊距縮成 1.5%／2%，拇指不用往內伸；瀏海與圓角仍由 safe-area 保護。 */
   .screen-controls #touch-controls {
-    padding: 0 max(3%, env(safe-area-inset-right)) max(4%, env(safe-area-inset-bottom)) max(3%, env(safe-area-inset-left));
+    padding: 0 max(1.5%, env(safe-area-inset-right)) max(2%, env(safe-area-inset-bottom)) max(3%, env(safe-area-inset-left));
   }
 }
 
@@ -167,9 +169,12 @@
    平板（橫向高度 ≥ 600 px）整組放大 1.15 倍，實體大小仍接近手機。
    圖示用 CSS mask（圖檔網址在 index.html 的 inline style）：圖檔只當「形狀」，顏色由 background-color 決定，所以同一張圖可以隨狀態換色（例如五行陣蓄滿變金色）。
    自學關鍵字：thumb zone（拇指熱區）、Fitts's law（費茲定律：目標越大越近越好按）、CSS mask-image、conic-gradient。 */
+/* [舊代碼備查 2026-12-04] --r: calc(104px * var(--k)); width/height: calc(230px * var(--k));
+   製作者試玩：大小可以，「最好在彼此靠近一點」。半徑 104 → 92，按鈕大小不變。
+   92 仍守住「中心距 ≥ 兩半徑和 + 8 px」：擲符–格擋 92 ≥ 42 + 34 + 8 = 84；格擋–換符弦長 2 × 92 × sin 22.5° ≈ 70.4 ≥ 34 + 27 + 8 = 69。 */
 .screen-controls .touch-arc {
-  --k: 1; --fire: calc(84px * var(--k)); --r: calc(104px * var(--k));
-  position: relative; width: calc(230px * var(--k)); height: calc(230px * var(--k)); pointer-events: none;
+  --k: 1; --fire: calc(84px * var(--k)); --r: calc(92px * var(--k));
+  position: relative; width: calc(214px * var(--k)); height: calc(214px * var(--k)); pointer-events: none;
 }
 @media (min-height: 600px) and (orientation: landscape) { .screen-controls .touch-arc { --k: 1.15; } }
 .tbtn {
@@ -223,6 +228,9 @@
 #touch-element[data-element=basic] { --tone: #e9d6ac; }
 /* 暫停：小顆、只有圖示，放在不會被拇指掃到的位置（位置規則沿用上方 #touch-pause）。 */
 /* 上方 #input-mode, #touch-pause 共用規則是 id 選擇器、權重比 .tbtn 高，這裡用 #touch-pause.tbtn 把圓形外觀蓋回來。 */
-#touch-pause.tbtn { --size: 40px; --tone: #d8cdb8; position: absolute; padding: 0; border-radius: 50%;
+/* [舊代碼備查 2026-12-04] --size: 40px。製作者：「暫停按鈕不用做太大」。外觀縮成 32 px，
+   但用 ::after 往外多撐 6 px 的透明感應區，實際可按範圍仍有 44 px（Apple HIG 最小點擊目標），看起來小、手指照樣按得到。 */
+#touch-pause.tbtn { --size: 32px; --tone: #d8cdb8; position: absolute; padding: 0; border-radius: 50%;
   border: 1.5px solid color-mix(in srgb, var(--tone) 55%, transparent); background: radial-gradient(circle at 50% 38%, #26201ce6, #0d0f0fd9 72%); }
 #touch-pause .ico { --ico: .42; }
+#touch-pause::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; }
