@@ -9,7 +9,7 @@ describe('義莊戰鬥規則', () => {
     expect(shootEnemy(boss, 'core', 6999)).toBe(16);
     refreshSeal(boss, 7000);
     expect(boss.seal).toBe(tuning.sealHp);
-    expect(shootEnemy(boss, 'core', 7000)).toBeCloseTo(4.4);
+    expect(shootEnemy(boss, 'core', 7000)).toBe(4);
   });
 
   it('重複破防不延長已開啟的弱點，首階段保留半血', () => {

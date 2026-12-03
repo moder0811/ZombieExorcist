@@ -39,7 +39,10 @@ export function shootEnemy(enemy: Enemy, zone: Zone, now: number): number {
   }
   const amount = zone === 'core' && enemy.seal === 0 && now < enemy.coreUntil
     ? tuning.shotDamage * 2
-    : tuning.shotDamage * (enemy.seal > 0 ? 0.55 : 1);
+    // [舊代碼備查 2026-12-03] : tuning.shotDamage * (enemy.seal > 0 ? 0.55 : 1);
+    // 0.55 會產生 4.4 這種小數傷害，射擊遊戲裡顯示小數會讓人覺得打不痛。改 0.5 後為整數 4，
+    // 蓋頭未揭時打本體少約 9% 傷害，也讓「先揭面再打魂印」更划算（使用者 2026-12-03 同意）。
+    : tuning.shotDamage * (enemy.seal > 0 ? 0.5 : 1);
   const floor = enemy.phase === 1 ? tuning.maxBossHp / 2 : 0;
   const applied = Math.max(0, Math.min(enemy.hp - floor, amount));
   enemy.hp -= applied;
