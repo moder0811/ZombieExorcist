@@ -22,7 +22,7 @@ import { drawSoulSeal } from './soulSealFx';
 // [舊代碼備查 2026-12-03] import { drawRibbonStrike, drawRibbonCounter, ribbonCounterPoint, ribbonSlowFactor, rushMs } from './ribbonStrike';
 // 換掉原因：紅綢改版為紅袖逼近，分段與數值移到 bossScript.ribbonTiming，繪製改用下面這組函式。
 import {
-  cuffAt, drawRedVignette, drawRibbonFailFlash, drawRibbonShatter, drawRibbonSleeve, drawWeakPoint, weakPointAt,
+  cuffAt, drawRedVignette, drawRibbonFailFlash, drawRibbonShatter, drawRibbonSleeve, drawWeakPoint, ribbonHeadScale, ribbonShieldScale, weakPointAt,
   type RibbonShatter,
 } from './ribbonStrike';
 import { BattleMusic } from './battleMusic';
@@ -677,7 +677,9 @@ class NightWatch extends Phaser.Scene {
   // 多帶 source 參數：射破與五行陣震碎在結算分開記（docs/22 第二輪第 3 點），只有射破計入技能點。
   private shatterRibbon(text: string, source: 'ribbon' | 'ultRibbon') {
     const cuff = this.ribbonCuff();
-    if (cuff) this.ribbonShatter = { ...cuff, at: this.timeMs };
+    // [舊代碼備查 2026-12-03] if (cuff) this.ribbonShatter = { ...cuff, at: this.timeMs };
+    // 換掉原因：畫面改回紅綢後，看得到的綢頭只有 r × ribbonHeadScale 寬，碎片範圍跟著縮，才會從紅綢上炸開。
+    if (cuff) this.ribbonShatter = { ...cuff, r: cuff.r * ribbonHeadScale, at: this.timeMs };
     this.hideRibbonCountdown();
     cancelMove(this.script, this.timeMs, scriptTiming.ribbonKnockbackRecoveryMs);
     // [舊代碼備查 2026-12-03] this.stats.interrupts++;
@@ -696,9 +698,13 @@ class NightWatch extends Phaser.Scene {
     const ribbon = this.ribbonTarget();
     const ribbonRadius = this.ribbonRadius();
     if (ribbon && inEllipse(x, y, ribbon.x, ribbon.y, ribbonRadius, ribbonRadius)) return 'ribbon';
-    // 巨大的袖口擋在新娘前面：打在袖口上但沒打中弱點算「無效」，不會穿過去打到新娘。
+    // 巨大的紅綢擋在新娘前面：打在綢頭上但沒打中弱點算「無效」，不會穿過去打到新娘。
     const cuff = this.ribbonCuff();
-    if (cuff && cuff.r > 60 && inEllipse(x, y, cuff.x, cuff.y, cuff.r * 1.05, cuff.r * 0.9)) return 'blocked';
+    // [舊代碼備查 2026-12-03] if (cuff && cuff.r > 60 && inEllipse(x, y, cuff.x, cuff.y, cuff.r * 1.05, cuff.r * 0.9)) return 'blocked';
+    // 換掉原因：舊擋板對應袖口正面（約 560 × 480 px），換成紅綢後畫面上看不到那麼大的東西，打空白處卻顯示「無效」會讓人困惑。
+    // 改成綢頭附近的圓（半徑 r × ribbonShieldScale，子彈時間約 110–130 px），蓋得住弱點圈圓心繞行的範圍（最遠約 74 px）。
+    const shield = cuff ? cuff.r * ribbonShieldScale : 0;
+    if (cuff && shield > 60 && inEllipse(x, y, cuff.x, cuff.y, shield, shield)) return 'blocked';
     if (this.script.move === 'charge') {
       const bell = this.bellPoint(this.chargePoseTime());
       if (this.timeMs < this.script.moveAt && inEllipse(x, y, bell.x, bell.y, 40, 40)) return 'bell';
