@@ -15,10 +15,12 @@ describe('一紅一白', () => {
 describe('分裂小燈', () => {
   const shards = splitLantern({ x: 500, y: 300 }, 0.4, 1, 1000, 1280);
 
-  it('裂成左右兩盞，重新計時 0.9 秒，第二盞晚 120 ms', () => {
+  // [舊代碼備查 2026-12-04] it('…第二盞晚 120 ms') … expect(shards[1].orb.duration).toBe(1020);
+  // 規則變更（製作者 2026-12-04 選 0.4 秒並同意修改本測試）：兩盞幾乎同時撲來打不完，間隔 120 → 400 ms。
+  it('裂成左右兩盞，重新計時 0.9 秒，第二盞晚 400 ms', () => {
     expect(shards.map((s) => s.side)).toEqual([-1, 1]);
     expect(shards[0].orb.duration).toBe(900);
-    expect(shards[1].orb.duration).toBe(1020);
+    expect(shards[1].orb.duration).toBe(1300);
   });
 
   it('兩盞傷害加起來等於一盞大燈', () => {
