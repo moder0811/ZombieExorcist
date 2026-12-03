@@ -46,6 +46,7 @@ import {
   type UltimateExplosionFx,
   type UltimateId,
 } from './ultimates';
+import { enterFullscreenLandscape, setupLayout } from './layout';
 import './style.css';
 
 type Mode = 'title' | 'fight' | 'pause' | 'win' | 'loss';
@@ -267,6 +268,8 @@ class NightWatch extends Phaser.Scene {
     this.input.keyboard?.on('keydown-Q', () => this.cycleElement());
     this.input.keyboard?.on('keydown-E', () => this.tryStartUltimate());
     window.addEventListener('blur', () => { if (this.mode === 'fight') this.pause(); });
+    // 手機轉成直向時 layout.ts 會發出這個事件；戰鬥中先暫停，免得玩家轉手機時被打。
+    window.addEventListener('layout:portrait', () => { if (this.mode === 'fight') this.pause(); });
     this.input.keyboard?.addCapture(['ESC']);
     this.input.keyboard?.on('keydown-ESC', (event: KeyboardEvent) => {
       if (event.repeat) return;
@@ -275,6 +278,8 @@ class NightWatch extends Phaser.Scene {
     });
     ui.action.addEventListener('click', () => {
       this.sfx.unlock();
+      // 觸控裝置按下開戰時順便進全螢幕並嘗試鎖橫向。必須在點擊當下呼叫，瀏覽器才允許。
+      void enterFullscreenLandscape();
       if (this.mode === 'pause') this.resume();
       else this.start();
     });
@@ -1383,8 +1388,11 @@ class NightWatch extends Phaser.Scene {
   }
 }
 
-new Phaser.Game({
+// [舊代碼備查 2026-12-03] new Phaser.Game({...}) 沒有保留回傳值。
+// 換掉原因：手機橫向滿版要在執行中切換 Scale 模式（FIT ↔ ENVELOP），layout.ts 需要拿到 game。
+const game = new Phaser.Game({
   type: Phaser.AUTO, parent: 'game', width: W, height: H,
   backgroundColor: '#10191a', scene: NightWatch,
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
 });
+setupLayout(game);

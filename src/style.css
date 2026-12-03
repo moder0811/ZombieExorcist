@@ -101,3 +101,53 @@
    但敵方血條、玩家狀態列、按鍵提示沒有設定 z-index（等於 0），結果整組被遊戲畫布蓋住，桌機和手機都看不到。
    這裡把它們放到 2：高於畫布（1），低於首頁面板（5）與右上角按鈕（6）。 */
 #boss-hud, #hud, #keys { z-index: 2; }
+
+/* ===== 手機橫向滿版與直向提示（2026-12-03，邏輯在 src/layout.ts） ===== */
+/* fill-screen：觸控＋橫向時舞台鋪滿整個螢幕，Phaser 改用 ENVELOP，裁掉畫面上下各一小條。 */
+.fill-screen #stage { width: 100vw; height: 100dvh; aspect-ratio: auto; min-height: 0; }
+
+/* 橫向觸控的介面重排：狀態列移到左上（螢幕操作鈕下方），右下留給拇指操作區，
+   不再和「換符」「五行陣」重疊（已知問題 A13）。「鎮魂符 ∞」與「待命」文字在觸控時資訊量低，收起來。 */
+@media (orientation: landscape) {
+  .screen-controls #hud {
+    inset: auto;
+    top: calc(max(3%, env(safe-area-inset-top)) + 34px);
+    left: max(2%, env(safe-area-inset-left));
+    width: min(26%, 230px);
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .screen-controls .ammo, .screen-controls #stance { display: none; }
+  .screen-controls #stance-wrap { align-items: flex-start; }
+  .screen-controls #input-mode { left: max(2%, env(safe-area-inset-left)); }
+  .screen-controls #mute { right: max(2%, env(safe-area-inset-right)); }
+  /* 暫停鈕往下移，讓出右上給「全螢幕」鈕；仍在右手拇指往上伸就按得到、又不會誤觸的位置。 */
+  .screen-controls #touch-pause { top: 27%; right: max(2%, env(safe-area-inset-right)); }
+  .screen-controls #touch-controls {
+    padding: 0 max(3%, env(safe-area-inset-right)) max(4%, env(safe-area-inset-bottom)) max(3%, env(safe-area-inset-left));
+  }
+}
+
+/* 全螢幕鈕：放在「聲音」鈕正下方，樣式與它一致。只有觸控且瀏覽器支援全螢幕時才顯示。 */
+#fullscreen {
+  position: absolute; right: max(2%, env(safe-area-inset-right)); top: calc(3% + 2.6em); z-index: 6;
+  font-size: clamp(10px, 1vw, 14px); border: 1px solid #cabca34f; color: #eee5d1;
+  background: #101817db; padding: .45em .75em; border-radius: 4px;
+}
+
+/* 直向提示：蓋住整個畫面，請玩家轉成橫向；可選「繼續直向遊玩」關掉。 */
+#rotate-hint {
+  position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
+  background: radial-gradient(circle at 50% 40%, #1d1418f2, #070a0af8 70%);
+  padding: 24px;
+}
+.rotate-card { max-width: 320px; text-align: center; color: #f1ead9; }
+.rotate-phone {
+  width: 54px; height: 92px; margin: 0 auto 22px; border: 3px solid #dbbb79; border-radius: 10px;
+  box-shadow: 0 0 18px #dbbb7955; animation: rotate-phone 2.2s ease-in-out infinite;
+}
+@keyframes rotate-phone { 0%, 25% { transform: rotate(0deg); } 55%, 100% { transform: rotate(-90deg); } }
+@media (prefers-reduced-motion: reduce) { .rotate-phone { animation: none; transform: rotate(-90deg); } }
+.rotate-title { font-family: "Noto Serif TC", PMingLiU, serif; font-size: 26px; letter-spacing: .12em; margin: 0 0 .5em; }
+.rotate-note { font-size: 14px; line-height: 1.7; color: #d3c7b2; margin: 0 0 1.4em; }
+#rotate-dismiss { border: 1px solid #cabca380; background: #101817d9; color: #f3e3c3; padding: .6em 1em; font-size: 14px; }

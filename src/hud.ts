@@ -34,7 +34,10 @@ export function refreshHud(state: HudState) {
   ui.ward.value = state.ward;
   if (ui.spirit) ui.spirit.value = state.spirit;
   if (ui.spiritVal) ui.spiritVal.textContent = String(Math.floor(state.spirit));
-  if (ui.elementPill) ui.elementPill.textContent = state.elementBadge;
+  // 觸控模式沒有數字鍵，拿掉「[1/2/3]」這類鍵盤提示（已知問題 A14）。
+  // [舊代碼備查 2026-12-03] if (ui.elementPill) ui.elementPill.textContent = state.elementBadge;
+  const touch = document.body.classList.contains('screen-controls');
+  if (ui.elementPill) ui.elementPill.textContent = touch ? state.elementBadge.replace(/\s*\[[^\]]*\]$/, '') : state.elementBadge;
   if (ui.touchUlt) {
     ui.touchUlt.disabled = !state.ultReady;
     ui.touchUlt.classList.toggle('ready', state.ultReady);
