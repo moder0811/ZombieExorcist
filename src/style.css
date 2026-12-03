@@ -96,3 +96,8 @@
     background: linear-gradient(180deg, transparent 0%, transparent 52%, #090d0dd9 68%, #090d0d 82%);
   }
 }
+
+/* 戰鬥介面的層級：94efa75 為了讓首頁面板蓋過畫布，把 #game 設成 z-index:1，
+   但敵方血條、玩家狀態列、按鍵提示沒有設定 z-index（等於 0），結果整組被遊戲畫布蓋住，桌機和手機都看不到。
+   這裡把它們放到 2：高於畫布（1），低於首頁面板（5）與右上角按鈕（6）。 */
+#boss-hud, #hud, #keys { z-index: 2; }
