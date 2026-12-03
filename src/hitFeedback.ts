@@ -9,6 +9,8 @@ const painter = {
   veil: { color: '#ffb1cf', fontSize: '22px', prefix: '蓋頭 ', pop: 0.25 },
   ward: { color: '#8cefd8', fontSize: '27px', prefix: '護身 −', pop: 0.18 },
   player: { color: '#ff8a78', fontSize: '31px', prefix: '氣血 −', pop: 0.45 },
+  // 2026-12-03 新增（ME-02 H1）：回血數字，用氣血條的綠色，讓玩家一眼分出「扣血」與「回血」。
+  heal: { color: '#9fe0b0', fontSize: '29px', prefix: '氣血 +', pop: 0.35 },
 };
 
 type HitKind = keyof typeof painter;

@@ -6,6 +6,8 @@ export const ui = {
   panel: element('panel'), title: element('title'), description: element('description'),
   action: element<HTMLButtonElement>('action'), mute: element<HTMLButtonElement>('mute'),
   themePreview: element<HTMLButtonElement>('theme-preview'),
+  /** 首頁的挑戰模式按鈕（ME-02）。只在首頁出現，其他面板一律藏起來。 */
+  challenge: element<HTMLButtonElement>('challenge'),
   winView: element<HTMLButtonElement>('win-view'),
   phase: element('phase'), boss: element<HTMLProgressElement>('boss'),
   ward: element<HTMLProgressElement>('ward'), hp: element<HTMLProgressElement>('hp'),
@@ -55,6 +57,7 @@ export function showFightHud(visible: boolean) {
 /** 顯示標題、暫停或結算面板，並把焦點放到主要按鈕，方便直接按 Enter。 */
 export function showPanelText(title: string, description: string, action: string, isWin = false) {
   ui.themePreview.hidden = true;
+  if (ui.challenge) ui.challenge.hidden = true;
   if (ui.winView) {
     ui.winView.hidden = !isWin;
     ui.winView.textContent = '切換背面視角';
@@ -68,10 +71,7 @@ export function showPanelText(title: string, description: string, action: string
   ui.action.focus({ preventScroll: true });
 }
 
-export type BattleStats = { timeMs: number; interrupts: number; hits: number; guards: number; perfectGuards: number };
-
-/** 結算文字。受擊只算沒格擋就被打中的次數，格擋另列，見 playerHit.ts。 */
-export function settlementText(stats: BattleStats) {
-  return '用時 ' + (stats.timeMs / 1000).toFixed(1) + ' 秒　｜　打斷 ' + stats.interrupts
-    + '　｜　受擊 ' + stats.hits + '　｜　格擋 ' + stats.guards + '（精準 ' + stats.perfectGuards + '）';
-}
+// [舊代碼備查 2026-12-03] export type BattleStats = { timeMs; interrupts; hits; guards; perfectGuards };
+// [舊代碼備查 2026-12-03] export function settlementText(stats, modeLabel?) { ...用時、打斷、受擊、格擋... }
+// 結算統計與文字搬到 settlement.ts（純函式、可單元測試），並把打斷拆成四個明細。這裡轉出口，既有 import 路徑不用改。
+export { settlementText, type BattleStats } from './settlement';

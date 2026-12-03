@@ -17,7 +17,8 @@ export type ScriptMove = Move | 'idle' | 'turn';
  * - counterRealMs：子彈時間的「實際」秒數。手機觸控瞄準比滑鼠慢，所以用玩家感受到的真實時間來設計。
  * - slowFactor：子彈時間的遊戲速度倍率。遊戲時間 = 實際時間 × 倍率。
  * - breakHits：擊破袖口需要打中幾次。
- * - guardFactor：格擋時承受的傷害比例。紅袖擋得住但只減半，鼓勵玩家去打。
+ * - guardFactor：（2026-12-03 起停用，保留待 ME-04）舊版「格擋紅袖只減半」的比例。
+ *   ME-01 後紅袖改走過渡規則：精準視同一般格擋、付護身符 20，main.ts 不再讀這個值；ME-04 統一「擋不乾淨」時再決定刪除或重新啟用。
  * 以上數值都從這裡調，`main.ts` 與繪製模組只讀不寫。
  */
 export const ribbonTiming = {

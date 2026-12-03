@@ -27,6 +27,8 @@ export function lanternPath(orb: Orb, progress: number, width: number, height: n
 
 export type LanternView = {
   orb?: Orb;
+  /** 是否為白魂燈（2026-12-03 新增）。白燈無火，尾焰與光暈改用冷白色，不畫紅橘火光。 */
+  white?: boolean;
   arrival?: Burst;
   burst?: Burst;
   contact?: GuardContact;
@@ -42,6 +44,10 @@ export type LanternView = {
  */
 export function drawLantern(fx: Phaser.GameObjects.Graphics, sprite: Phaser.GameObjects.Image, view: LanternView) {
   const { orb, arrival, burst, contact, timeMs, realMs, width, height } = view;
+  // 配色表：紅燈是火，白燈是冷光紙燈（GB-09：靠輪廓與顏色兩條線索區分，靜音也分得出）。
+  const palette = view.white
+    ? { tail: 0xcfe3ee, ember: 0xf1f7fb, haloOuter: 0x8fa9ba, haloInner: 0xdbeafe }
+    : { tail: 0xe85243, ember: 0xffab6f, haloOuter: 0xb5353a, haloInner: 0xff502b };
   const finished = { arrival: false, burst: false };
   sprite.setVisible(!!orb).setAlpha(1);
   if (orb) {
@@ -55,13 +61,15 @@ export function drawLantern(fx: Phaser.GameObjects.Graphics, sprite: Phaser.Game
       const path = lanternPath(orb, sample, width, height);
       const x = path.x + Math.sin(age * 13 - i * 0.7) * i * 0.85;
       const y = path.y;
-      fx.lineStyle(Math.max(1, radius * 0.16 - i * 0.4), 0xe85243, 0.40 - i * 0.04).lineBetween(tailX, tailY, x, y);
-      fx.fillStyle(0xffab6f, 0.42 - i * 0.04).fillCircle(x - i * 1.2, y - i * 2.4, 1 + radius * 0.035);
+      // [舊代碼備查 2026-12-03] 顏色寫死 0xe85243（尾焰）、0xffab6f（火星），白燈也拖著紅色火尾。改讀 palette。
+      fx.lineStyle(Math.max(1, radius * 0.16 - i * 0.4), palette.tail, 0.40 - i * 0.04).lineBetween(tailX, tailY, x, y);
+      fx.fillStyle(palette.ember, 0.42 - i * 0.04).fillCircle(x - i * 1.2, y - i * 2.4, 1 + radius * 0.035);
       tailX = x;
       tailY = y;
     }
-    fx.fillStyle(0xb5353a, 0.17).fillCircle(orb.x, orb.y, radius * 1.55);
-    fx.fillStyle(0xff502b, 0.12).fillCircle(orb.x, orb.y, radius * 1.25);
+    // [舊代碼備查 2026-12-03] 光暈寫死 0xb5353a、0xff502b，改讀 palette。
+    fx.fillStyle(palette.haloOuter, 0.17).fillCircle(orb.x, orb.y, radius * 1.55);
+    fx.fillStyle(palette.haloInner, 0.12).fillCircle(orb.x, orb.y, radius * 1.25);
     sprite.setPosition(orb.x, orb.y).setDisplaySize(radius * 3, radius * 3).setRotation(Math.sin(age * 10) * 0.13);
   }
   if (!orb && arrival) {

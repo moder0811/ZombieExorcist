@@ -151,3 +151,7 @@
 .rotate-title { font-family: "Noto Serif TC", PMingLiU, serif; font-size: 26px; letter-spacing: .12em; margin: 0 0 .5em; }
 .rotate-note { font-size: 14px; line-height: 1.7; color: #d3c7b2; margin: 0 0 1.4em; }
 #rotate-dismiss { border: 1px solid #cabca380; background: #101817d9; color: #f3e3c3; padding: .6em 1em; font-size: 14px; }
+/* 2026-12-03 新增（ME-02）：首頁「挑戰模式」按鈕，外觀比照試聽配樂，放在主按鈕旁邊、視覺上次一級。 */
+#challenge { margin: .65em 0 0 .45em; border: 1px solid #c45a4999; background: #2a1112d9; color: #f3d3c3; padding: .64em .85em; font-size: clamp(12px, 1.6vw, 17px); letter-spacing: .08em; }
+#challenge:hover { background: #4a1a1ce8; }
+@media (max-width: 670px) { #challenge { padding: .52em .9em; font-size: 13px; margin-top: .45em; } }

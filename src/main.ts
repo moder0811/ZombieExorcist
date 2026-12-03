@@ -3,12 +3,19 @@
 // 2026-12-03 拆分：出招表 → bossScript.ts、受擊結算 → playerHit.ts、按鍵狀態 → playerInput.ts、
 // HTML 介面 → hud.ts、魂燈與蓄力繪製 → lanternFx.ts、音效 → sfx.ts。本檔只保留場景流程與 Boss 本體相關的繪製。
 import Phaser from 'phaser';
-import { breakSeal, createEnemy, inEllipse, refreshSeal, shootEnemy, tuning } from './rules';
+import {
+  breakSeal, createEnemy, defaultMode, difficultyModes, healPlayer, healTuning, inEllipse, refreshSeal, shootEnemy, tuning,
+  type DifficultyMode,
+} from './rules';
 import { bakeBrideMotion, brideMotionFrame } from './brideMotion';
 import { HitFeedback } from './hitFeedback';
 import { bakeBellCast, bellCastFrame, bellCastAnchor } from './bellCast';
+import {
+  bellPosePoint, bellRecoverBlend, bellStrikeBlend, bellStrikeFrame,
+  type BellPoseBlend, type BellPoseKey, type BellStrikeFrame, type BellVariant,
+} from './bellStrike';
 import { LiveBrideRig, liveCastActive, liveBellAnchor } from './liveBrideRig';
-import { createWard, stepWard } from './ward';
+import { createWard, isBroken, stepWard } from './ward';
 import { connectTouchControls } from './touchControls';
 import { drawCombatSight, type AimTarget } from './combatSight';
 import { drawSoulSeal } from './soulSealFx';
@@ -23,9 +30,10 @@ import { drawGuardContact, guardEffectMs, guardQuality, guardStop, type GuardCon
 import {
   beginNextMove, cancelMove, createScript, dueMove, finishMove, moveTable, ribbonStage, ribbonTiming, scriptTiming, startTurn,
 } from './bossScript';
-import { resolvePlayerHit } from './playerHit';
+import { resolvePlayerHit, whiteLanternBackfire } from './playerHit';
 import { PlayerInput } from './playerInput';
-import { refreshHud, settlementText, showFightHud, showPanelText, ui, type BattleStats } from './hud';
+import { refreshHud, settlementText, showFightHud, showPanelText, ui } from './hud';
+import { countInterrupt, freshStats } from './settlement';
 import { drawChargeRing, drawLantern, lanternPath, lanternRadius, type Burst, type Orb } from './lanternFx';
 import { Sfx } from './sfx';
 import {
@@ -87,7 +95,8 @@ const hitStopMs = { interrupt: 70, unveil: 90, heavyHit: 80 };
 /** 系統設定「減少動態效果」時，震動降到三成，不完全關掉，讓受擊仍有感覺。 */
 const motionScale = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.3 : 1;
 
-const freshStats = (): BattleStats => ({ timeMs: 0, interrupts: 0, hits: 0, guards: 0, perfectGuards: 0 });
+// [舊代碼備查 2026-12-03] const freshStats = (): BattleStats => ({ timeMs: 0, interrupts: 0, hits: 0, guards: 0, perfectGuards: 0 });
+// 搬到 settlement.ts，並加上四個打斷明細欄位。
 
 class NightWatch extends Phaser.Scene {
   private liveRigs: LiveBrideRig[] = [];
@@ -105,6 +114,19 @@ class NightWatch extends Phaser.Scene {
   private recoilUntil = 0;
   private lanternReleaseAt = -1000;
   private bellHits = 0;
+  /** 鈴擊姿勢的兩個圖層 [下層, 上層]，每格依關鍵影格換貼圖。 */
+  private bellPoses: Phaser.GameObjects.Image[] = [];
+  /** 關鍵姿勢 → 貼圖代號（表驅動）。站姿用新娘原本的貼圖；揭面版沒有收鈴圖。 */
+  private readonly bellPoseTextures: Record<BellVariant, Partial<Record<BellPoseKey, string>>> = {
+    veiled: { rest: 'bride', raised: 'bride-bell-raised', mid: 'bride-bell-mid', down: 'bride-bell-down', recover: 'bride-bell-recover' },
+    unveiled: { rest: 'bride-unveiled', raised: 'bride-unveiled-bell-raised', mid: 'bride-unveiled-bell-mid', down: 'bride-unveiled-bell-down' },
+  };
+  /** 上一次鈴擊命中的時間，用來播命中後 300 ms 的收招。 */
+  private bellRecoverAt = -10000;
+  /** 這一格的鈴擊關鍵影格（出招中或收招中），姿勢圖層與縮圈圓心共用。 */
+  private bellBlend?: { variant: BellVariant; blend: BellPoseBlend; drawn: boolean };
+  /** 這一格鈴擊的時間軸狀態（不是鈴擊時為 undefined），update 算一次，繪製縮圈時共用。 */
+  private bellFrame?: BellStrikeFrame;
   private chargeX = 650;
   private chargeBurstAt = -10000;
   private readonly breakHits = 6;
@@ -122,7 +144,15 @@ class NightWatch extends Phaser.Scene {
   private timeMs = 0;
   private realMs = 0;
   private hitStopUntil = 0;
-  private playerHp = 100;
+  // [舊代碼備查 2026-12-03] private playerHp = 100;
+  // 氣血上限改由難度模式決定（ME-02），開場值在 start() 依模式填入。
+  private playerHp = difficultyModes[defaultMode].maxPlayerHp;
+  /** 目前難度模式。重試（重入喜堂）沿用同一個模式，回首頁才會重選。 */
+  private difficulty: DifficultyMode = defaultMode;
+  /** 開發用「無敵觀察」：只能從 window.__nightWatch 開，氣血最低停在 1，方便看完整場出招。 */
+  godMode = false;
+  /** 這顆白燈是否已經誤射罰過。白燈被射中不會消失，用這個旗標確保一顆燈只罰一次。 */
+  private whiteLanternPunished = false;
   /** 玩家按鍵狀態。不能叫 input，會蓋掉 Phaser.Scene 內建的輸入外掛 this.input。 */
   private controls = new PlayerInput();
   private resetTouch = () => {};
@@ -181,8 +211,19 @@ class NightWatch extends Phaser.Scene {
     this.load.image('throw-hand', 'art/talisman-left-hand.webp');
     this.load.image('soul-core', 'art/soul-core-jade.webp');
     this.load.image('lantern', 'art/soul-lantern.webp');
+    // 白魂燈新造型（2026-12-03 ChatGPT 交付，docs/19 第 16 行）：無火方形木框、上方破紙、底部倒鉤，換輪廓不只換色。
+    this.load.image('lantern-white', 'art/soul-lantern-white.webp');
     this.load.image('bride', 'art/ghost-bride.webp');
     this.load.image('bride-unveiled', 'art/ghost-bride-recoil.webp');
+    // 鈴擊姿勢（2026-12-03 ChatGPT 交付，docs/19 第 15 行）：抬鈴停住、下扣終點。都是蓋頭未揭的造型，1024 × 1536，腳底與站姿圖對齊。
+    this.load.image('bride-bell-raised', 'art/ghost-bride-bell-raised.webp');
+    this.load.image('bride-bell-down', 'art/ghost-bride-bell-downstroke.webp');
+    // 第二批（docs/19〈鈴擊姿勢圖交付〉）：蓋頭版中段與收鈴、揭面版抬鈴／中段／終點。
+    this.load.image('bride-bell-mid', 'art/ghost-bride-bell-downstroke-mid.webp');
+    this.load.image('bride-bell-recover', 'art/ghost-bride-bell-recover.webp');
+    this.load.image('bride-unveiled-bell-raised', 'art/ghost-bride-unveiled-bell-raised.webp');
+    this.load.image('bride-unveiled-bell-mid', 'art/ghost-bride-unveiled-bell-downstroke-mid.webp');
+    this.load.image('bride-unveiled-bell-down', 'art/ghost-bride-unveiled-bell-downstroke.webp');
   }
 
   create() {
@@ -197,6 +238,14 @@ class NightWatch extends Phaser.Scene {
       if (this.game.renderer.type !== Phaser.WEBGL) bakeBellCast(this.textures);
     }
     this.bossSprite = this.add.image(650, 600, 'bride').setOrigin(0.5, 1).setScale(0.32);
+    // 鈴擊姿勢疊在新娘上方（先加的在下層）：抬鈴圖在下、下扣圖在上，用透明度交叉淡入。素材缺少時不建立，退回只畫縮圈。
+    // [舊代碼備查 2026-12-03] 第一批只有抬鈴、終點兩張時，各建一個圖層固定貼一張圖：
+    //   this.bellPoses = [add.image('bride-bell-raised'), add.image('bride-bell-down')];
+    // 第二批有五張關鍵姿勢，改成兩個「可換圖」的圖層（下層淡出、上層淡入），每格依關鍵影格換貼圖。
+    this.bellPoses = [
+      this.add.image(650, 600, 'bride').setOrigin(0.5, 1).setVisible(false),
+      this.add.image(650, 600, 'bride').setOrigin(0.5, 1).setVisible(false),
+    ];
     if (this.game.renderer.type === Phaser.WEBGL && this.textures.exists('bride') && this.textures.exists('bride-unveiled')) {
       this.liveRigs = [new LiveBrideRig(this, 0), new LiveBrideRig(this, 1)];
     }
@@ -283,7 +332,16 @@ class NightWatch extends Phaser.Scene {
       // 觸控裝置按下開戰時順便進全螢幕並嘗試鎖橫向。必須在點擊當下呼叫，瀏覽器才允許。
       void enterFullscreenLandscape();
       if (this.mode === 'pause') this.resume();
-      else this.start();
+      // [舊代碼備查 2026-12-03] else this.start();
+      // 首頁主按鈕固定進新手模式；結算後的「重入喜堂」沿用剛才的模式（docs/23 確認事項 3）。
+      else this.start(this.mode === 'title' ? defaultMode : this.difficulty);
+    });
+    // 首頁的「挑戰模式」按鈕：氣血 150，給製作者測機制缺口用。只在首頁顯示（hud.ts showPanelText 會把它藏起來）。
+    ui.challenge?.addEventListener('click', () => {
+      if (this.mode !== 'title') return;
+      this.sfx.unlock();
+      void enterFullscreenLandscape();
+      this.start('challenge');
     });
     ui.themePreview.addEventListener('click', () => {
       if (this.mode !== 'title') return;
@@ -358,7 +416,9 @@ class NightWatch extends Phaser.Scene {
   }
 
   /** 開新的一場：所有戰鬥狀態回到初始值。新增欄位時記得在這裡重設。 */
-  private start() {
+  private start(mode: DifficultyMode = this.difficulty) {
+    this.difficulty = mode;
+    this.whiteLanternPunished = false;
     this.spirit = 40;
     this.activeElement = 'fire';
     this.gesture = createIdleGestureState();
@@ -375,11 +435,16 @@ class NightWatch extends Phaser.Scene {
     this.defeatAnimating = false;
     this.hintWhiteShown = this.hintUltShown = this.hintCoreShown = false;
     this.bossSprite.setAlpha(1);
+    this.bellPoses.forEach((img) => img.setVisible(false));
+    this.bellFrame = this.bellBlend = undefined;
+    this.bellRecoverAt = -10000;
     this.boss = createEnemy();
     this.script = createScript();
     this.stats = freshStats();
     this.timeMs = this.realMs = this.hitStopUntil = 0;
-    this.playerHp = 100;
+    // [舊代碼備查 2026-12-03] this.playerHp = 100;
+    this.playerHp = this.maxHp();
+    ui.hp.max = this.maxHp();
     this.nextShot = this.swordRise = this.leftRise = 0;
     this.guardImpactAt = -1000;
     this.controls.reset();
@@ -518,7 +583,8 @@ class NightWatch extends Phaser.Scene {
     // [舊代碼備查 2026-12-03] this.move = 'idle'; this.nextMove = this.timeMs + 2400;
     // 改由 bossScript 的 cancelMove 處理，恢復時間集中在 scriptTiming 表裡調整。
     cancelMove(this.script, this.timeMs, scriptTiming.interruptRecoveryMs);
-    this.stats.interrupts++;
+    // [舊代碼備查 2026-12-03] this.stats.interrupts++;  三種打斷共用一個數字，改成分來源記數（總數不變）。
+    countInterrupt(this.stats, 'bell');
     this.spark(x, y, gold, 320);
     this.showAccent('鏘！');
     this.sfx.play('interrupt');
@@ -607,12 +673,15 @@ class NightWatch extends Phaser.Scene {
   }
 
   /** 擊破紅袖（打滿弱點或大招震碎）：碎片演出、新娘踉蹌、給較長的破綻。 */
-  private shatterRibbon(text: string) {
+  // [舊代碼備查 2026-12-03] private shatterRibbon(text: string) {
+  // 多帶 source 參數：射破與五行陣震碎在結算分開記（docs/22 第二輪第 3 點），只有射破計入技能點。
+  private shatterRibbon(text: string, source: 'ribbon' | 'ultRibbon') {
     const cuff = this.ribbonCuff();
     if (cuff) this.ribbonShatter = { ...cuff, at: this.timeMs };
     this.hideRibbonCountdown();
     cancelMove(this.script, this.timeMs, scriptTiming.ribbonKnockbackRecoveryMs);
-    this.stats.interrupts++;
+    // [舊代碼備查 2026-12-03] this.stats.interrupts++;
+    countInterrupt(this.stats, source);
     this.recoilUntil = this.timeMs + 520;
     this.triggerBrideMotion(-0.7);
     this.showAccent('擊破！');
@@ -696,10 +765,11 @@ class NightWatch extends Phaser.Scene {
       // 紅袖逼近中放出大招：直接震碎紅袖，當作大招的爽快回報（2026-12-03 拍板）。
       const ribbonNow = this.ribbonNow();
       if (ribbonNow && ribbonNow.stage !== 'windup') {
-        this.shatterRibbon('五行震碎紅袖!!');
+        this.shatterRibbon('五行震碎紅袖!!', 'ultRibbon');
       } else if (this.script.move === 'charge' || this.script.move === 'bell' || this.script.move === 'ribbon') {
         cancelMove(this.script, this.timeMs, scriptTiming.interruptRecoveryMs);
-        this.stats.interrupts++;
+        // [舊代碼備查 2026-12-03] this.stats.interrupts++;
+        countInterrupt(this.stats, 'ult');
       }
       if (this.boss.seal > 0) {
         this.boss.seal = 0;
@@ -747,10 +817,12 @@ class NightWatch extends Phaser.Scene {
       const bf = this.butterflies[i];
       if (inEllipse(x, y, bf.x, bf.y, bfRadius, bfRadius)) {
         this.butterflies.splice(i, 1);
-        this.ward.energy = Math.min(32, this.ward.energy + 12);
+        // [舊代碼備查 2026-12-03] this.ward.energy = Math.min(32, this.ward.energy + 12);
+        // [舊代碼備查 2026-12-03] this.feedback.number(x, y, 12, 'ward', this.timeMs);
+        // ME-02 第 2 題（H1）：紙蝶改回氣血 +6，不再回護身符。護身符只靠格擋經濟運作，回血來源才有意義。
+        this.heal(healTuning.butterfly, x, y);
         this.spirit = Math.min(100, this.spirit + 8);
         this.spark(x, y, teal, 200);
-        this.feedback.number(x, y, 12, 'ward', this.timeMs);
         this.sfx.play('wardRecharge');
         this.sfx.play('throw');
         return;
@@ -768,7 +840,10 @@ class NightWatch extends Phaser.Scene {
       // 新版需要 ribbonTiming.breakHits（3）下，擊破時給碎片、頓幀與咒力，獎勵冒險去打。
       if (this.ribbonHits >= ribbonTiming.breakHits) {
         this.spirit = Math.min(100, this.spirit + 12);
-        this.shatterRibbon('紅袖破!!');
+        // ME-02 第 2 題（H1）：冒險射破紅袖回氣血 +10。只有射擊打破才回，大招震碎不回（docs/23 差異 13）。
+        const cuff = this.ribbonCuff();
+        this.heal(healTuning.ribbonShatter, cuff?.x ?? x, (cuff?.y ?? y) + 40);
+        this.shatterRibbon('紅袖破!!', 'ribbon');
       }
     } else if (target === 'bell') {
       const bell = this.bellPoint(this.chargePoseTime());
@@ -784,15 +859,20 @@ class NightWatch extends Phaser.Scene {
       this.sfx.play('blocked');
     } else if (target === 'lantern' && this.orb) {
       if (this.isWhiteLantern) {
-        this.lanternBurst = { x: this.orb.x, y: this.orb.y, at: this.timeMs };
-        this.orb = undefined;
-        this.isWhiteLantern = false;
-        this.playerHp = Math.max(0, this.playerHp - 8);
-        this.feedback.number(x, y, 8, 'player', this.timeMs);
-        this.showAccent('白燈反咒！');
+        // [舊代碼備查 2026-12-03] 舊版射中白燈：lanternBurst + orb = undefined + isWhiteLantern = false（燈直接消失），
+        //   playerHp − 8 但不算受擊。等於花 8 血就能把燈清掉，「勿射」沒有真正的代價。
+        // ME-02 第 4 題：燈不消失、照樣飛來；一顆燈只罰一次（避免按住連射被連扣），並算受擊。
+        if (!this.whiteLanternPunished) {
+          this.whiteLanternPunished = true;
+          const backfire = whiteLanternBackfire(this.playerHp);
+          this.loseHp(backfire.taken);
+          if (backfire.counted) this.stats.hits++;
+          this.feedback.number(x, y, backfire.taken, 'player', this.timeMs);
+          this.showAccent('白燈反咒！');
+          this.sfx.play('hurt');
+          this.shake('hurt');
+        }
         this.spark(x, y, 0xe0f2fe, 260);
-        this.sfx.play('hurt');
-        this.shake('hurt');
       } else {
         this.lanternBurst = { x: this.orb.x, y: this.orb.y, at: this.timeMs };
         this.orb = undefined;
@@ -912,18 +992,122 @@ class NightWatch extends Phaser.Scene {
     if (cue) this.cue.setText(cue).setPosition(this.bossSprite.x + 186, this.seal.y + (this.ribbonTarget() ? 28 : 109));
   }
 
+  // [舊代碼備查 2026-12-03] 第一批版本：bellScreenPoint(frame) 只在蓋頭版用 bellArtPoint(frame)（站姿 → 抬鈴 → 終點），
+  //   揭面固定用 anchor(-136, -373)；updateBellPose() 用兩張固定圖層交叉淡入。
+  //   換掉原因：第二批補齊中段、收鈴與揭面三張，改為分段關鍵影格，兩種造型各用各的鈴位（揭面版中段比蓋頭版低）。
+
+  /** 鈴在畫面上的位置：跟著目前關鍵影格內插；沒有在畫姿勢圖時（素材缺、立繪被骨架取代）用站姿的鈴位。 */
+  private bellScreenPoint() {
+    const pose = this.bellBlend;
+    if (!pose || !pose.drawn) return this.boss.seal > 0 ? this.anchor(-122, -279) : this.anchor(-136, -373);
+    const art = bellPosePoint(pose.variant, pose.blend);
+    // 原圖 1024 × 1536，顯示時縮成 0.32 倍，原點在腳底中央（origin 0.5, 1）。
+    return this.anchor((art.x - 512) * 0.32, (art.y - 1536) * 0.32);
+  }
+
+  /**
+   * 鈴擊縮圈：停住時一圈最大的淡金圈「預告」，下扣 400 ms 內縮到鈴身，縮到底就是命中。
+   * 進入精準窗（最後 165 ms）換成青綠色並加粗——看到變色就按，就是精準格擋。
+   * 內圈固定大小，標出「縮到哪裡算到底」。
+   */
+  private drawBellRing(fx: Phaser.GameObjects.Graphics, frame: BellStrikeFrame) {
+    const bell = this.bellScreenPoint();
+    const inner = 24;
+    const radius = inner + frame.ring * 96;
+    const color = frame.perfect ? teal : gold;
+    const appear = frame.stage === 'raise' ? frame.raise : 1;
+    fx.lineStyle(2, color, 0.55 * appear).strokeCircle(bell.x, bell.y, inner);
+    if (frame.stage === 'down') {
+      fx.lineStyle(frame.perfect ? 5 : 3, color, 0.95).strokeCircle(bell.x, bell.y, radius);
+    } else {
+      // 停住段：大圈輕輕呼吸，表示「快來了」但還沒開始縮。
+      const breathe = 0.35 + 0.15 * Math.sin(this.timeMs / 90);
+      fx.lineStyle(2, gold, breathe * appear).strokeCircle(bell.x, bell.y, radius);
+    }
+  }
+
+  /**
+   * 鈴擊姿勢（每格呼叫一次）：
+   * 出招中 站姿 → 抬鈴 → 停住 → 中段 → 終點（命中）；命中後 300 ms 終點 → 收鈴 → 站姿（揭面版終點 → 站姿）。
+   * 畫法：兩個圖層，下層貼 from、上層貼 to。上層透明度 = t；下層前半段全不透明、後半段以 1 − (2t − 1)² 讓出，
+   * 身體重疊處的合成不透明度維持在約 90% 以上，又不會在結尾留下舊手臂。
+   * 姿勢圖層顯示時把新娘本體設為全透明（由圖層代替），結束時還原。
+   */
+  private updateBellPose() {
+    const remaining = this.script.moveAt - this.timeMs;
+    this.bellFrame = this.script.move === 'bell' ? bellStrikeFrame(this.boss.phase, remaining) : undefined;
+    const variant: BellVariant = this.boss.seal > 0 ? 'veiled' : 'unveiled';
+    const blend = this.bellFrame
+      ? bellStrikeBlend(this.bellFrame, remaining)
+      : bellRecoverBlend(this.timeMs - this.bellRecoverAt, variant);
+    const keys = this.bellPoseTextures[variant];
+    const fromKey = blend && keys[blend.from];
+    const toKey = blend && keys[blend.to];
+    const ready = !!blend && !!fromKey && !!toKey && this.textures.exists(fromKey) && this.textures.exists(toKey)
+      && this.bellPoses.length === 2 && this.bossSprite.visible && !this.defeatAnimating;
+    this.bellBlend = blend ? { variant, blend, drawn: ready } : undefined;
+    if (!ready) {
+      if (this.bellPoses.some((img) => img.visible)) {
+        this.bellPoses.forEach((img) => img.setVisible(false));
+        if (!this.defeatAnimating) this.bossSprite.setAlpha(1);
+      }
+      return;
+    }
+    const [bottom, top] = this.bellPoses;
+    const { x, y, rotation } = this.bossSprite;
+    bottom.setTexture(fromKey!);
+    top.setTexture(toKey!);
+    for (const img of this.bellPoses) img.setPosition(x, y).setRotation(rotation).setDisplaySize(327.68, 491.52).setVisible(true);
+    top.setAlpha(blend!.t);
+    // [舊代碼備查 2026-12-03] bottom.setAlpha(1 - t²)：收招後段（t≈0.8）兩層都半透明，暗背景上整個新娘看起來變淡。
+    // 改成下層前半段維持全不透明，後半段才以 1 − (2t − 1)² 讓出：t = 0.78 時合成不透明度約 93%（舊算法約 87%）。
+    const fade = Math.max(0, 2 * blend!.t - 1);
+    bottom.setAlpha(blend!.from === blend!.to ? 1 : 1 - fade * fade);
+    this.bossSprite.setAlpha(0);
+  }
+
   private spark(x: number, y: number, color: number, duration = 108) {
     this.impact = { x, y, color, until: this.timeMs + duration };
   }
 
-  /** 玩家被攻擊打到：先判定格擋，再交給 resolvePlayerHit 算護身符與氣血，最後播回饋。 */
+  /** 目前難度模式的氣血上限。 */
+  private maxHp() {
+    return difficultyModes[this.difficulty].maxPlayerHp;
+  }
+
+  /** 回氣血（紙蝶、射破紅袖），不超過模式上限，並在 (x, y) 跳綠色「氣血 +N」。滿血時不跳字。 */
+  private heal(amount: number, x: number, y: number) {
+    const before = this.playerHp;
+    this.playerHp = healPlayer(this.playerHp, amount, this.maxHp());
+    if (this.playerHp > before) this.feedback.number(x, y, this.playerHp - before, 'heal', this.timeMs);
+  }
+
+  /** 扣氣血。開發用無敵觀察開著時最低停在 1，戰鬥不會結束。 */
+  private loseHp(amount: number) {
+    this.playerHp = Math.max(this.godMode ? 1 : 0, this.playerHp - amount);
+  }
+
+  // [舊代碼備查 2026-12-03] 舊版 damage() 開頭：
+  //   const rawGuard = guardQuality(...);
+  //   const guard = source === 'ribbon' && rawGuard === 'perfect' ? 'normal' : rawGuard;
+  //   const guardFactor = source === 'ribbon' ? ribbonTiming.guardFactor : undefined;
+  //   if (guard !== 'none') { ...格擋演出、guards++、咒力 +22/+10... }
+  //   const hit = resolvePlayerHit(amount, guard, this.ward, this.playerHp, this.timeMs, guardFactor);
+  // 舊版「先播格擋演出、再結算」：ME-01 加入「護身符不夠付就擋不住」後，按了格擋不一定擋得住，
+  // 先播「鏘！」再扣血會讓玩家誤以為擋住了。改為先結算，依結果決定播格擋、破防或受擊演出。
+  /**
+   * 玩家被攻擊打到：先結算（resolvePlayerHit），再依結果播回饋。
+   * 結果有四種：精準格擋（全擋、回護身符）、一般格擋（付護身符）、擋不住破防、沒擋或破防中被打。
+   * 紅袖過渡規則：精準視同一般（perfectAsNormal），沒有精準加成也沒有回補（docs/23 確認事項 1）。
+   */
   private damage(amount: number, source: GuardSource) {
-    // 紅袖擋不乾淨：精準格擋也只算一般格擋（沒有精準加成），傷害由 ribbonTiming.guardFactor 減半。
     const rawGuard = guardQuality(this.controls.warding, this.realMs - this.controls.guardPressedAt);
-    const guard = source === 'ribbon' && rawGuard === 'perfect' ? 'normal' : rawGuard;
-    const guardFactor = source === 'ribbon' ? ribbonTiming.guardFactor : undefined;
-    if (guard !== 'none') {
-      const perfect = guard === 'perfect';
+    const brokenBefore = isBroken(this.ward, this.timeMs);
+    const hit = resolvePlayerHit(amount, rawGuard, this.ward, this.playerHp, this.timeMs, { perfectAsNormal: source === 'ribbon' });
+    // 真的擋住了：有按格擋、不在破防中、而且護身符付得起（或精準）。
+    const blocked = rawGuard !== 'none' && !brokenBefore && !hit.broke;
+    if (blocked) {
+      const perfect = rawGuard === 'perfect' && source !== 'ribbon';
       this.guardImpactAt = this.timeMs;
       const sword = this.swordPose(this.timeMs);
       const c = Math.cos(sword.angle);
@@ -945,23 +1129,35 @@ class NightWatch extends Phaser.Scene {
     }
     // [舊代碼備查 2026-12-03] 舊版在這裡直接 this.hitCount++，一般格擋減傷後也算受擊（附錄 A1）。
     // 改由 resolvePlayerHit 決定是否計數，規則集中在 playerHit.ts 並有單元測試。
-    const hit = resolvePlayerHit(amount, guard, this.ward, this.playerHp, this.timeMs, guardFactor);
-    if (guard === 'perfect') return;
+    // [舊代碼備查 2026-12-03] if (guard === 'perfect') return;
+    // 紅袖的精準現在照一般格擋付護身符，所以改用「這一擊什麼都沒付、也沒受傷」判斷精準全擋。
+    if (blocked && hit.absorbed === 0 && hit.taken === 0) return;
     if (hit.counted) this.stats.hits++;
-    this.playerHp -= hit.taken;
+    this.loseHp(hit.taken);
     if (hit.absorbed) this.feedback.number(W * 0.42, H * 0.74, hit.absorbed, 'ward', this.timeMs);
     if (hit.taken) this.feedback.number(W * 0.34, H * 0.78, hit.taken, 'player', this.timeMs);
-    if (guard === 'none' && source === 'ribbon') {
-      this.ribbonFailAt = this.timeMs;
-      this.showAccent('重傷！');
+    if (hit.broke) {
+      // 破防：護身符付不起，劍被震開。用大字讓玩家知道「不是沒按到，是手力用完了」。
+      this.spawnComicSfx(W * 0.5, H * 0.62, '破防！', '#ff8a78', -6, 44);
+    } else if (hit.counted && brokenBefore && rawGuard !== 'none') {
+      // 破防期間按格擋無效，提示原因，避免玩家以為輸入沒吃到。
+      this.showAccent('破防中・擋不住');
     }
-    if (guard === 'none') {
-      this.spark(W / 2, H * 0.72, hit.taken ? 0xf08266 : teal, 230);
-      const heavy = amount >= moveTable.charge.damage;
-      this.shake(!hit.taken ? 'wardHit' : heavy ? 'heavy' : 'hurt');
+    // [舊代碼備查 2026-12-03] if (guard === 'none' && source === 'ribbon') / if (guard === 'none') { ...受擊演出 }
+    // 改用 hit.counted：擋不住破防、破防中被打，也都要有受擊演出。
+    if (hit.counted && source === 'ribbon') {
+      this.ribbonFailAt = this.timeMs;
+      if (!hit.broke) this.showAccent('重傷！');
+    }
+    if (hit.counted) {
+      this.spark(W / 2, H * 0.72, 0xf08266, 230);
+      const heavy = amount >= moveTable.charge.damage || hit.broke;
+      this.shake(heavy ? 'heavy' : 'hurt');
       if (heavy) this.hitStop(hitStopMs.heavyHit);
     }
-    this.sfx.play(this.ward.energy > 0 ? 'hurtWard' : 'hurt');
+    // [舊代碼備查 2026-12-03] this.sfx.play(this.ward.energy > 0 ? 'hurtWard' : 'hurt');
+    // 舊版依「護身符還有沒有」選音效；現在沒格擋不經過護身符，改依這一擊有沒有傷到氣血。
+    this.sfx.play(hit.counted ? 'hurt' : 'hurtWard');
   }
 
   /**
@@ -1017,6 +1213,7 @@ class NightWatch extends Phaser.Scene {
       this.triggerBrideMotion(0.66);
       this.lanternToggle++;
       this.isWhiteLantern = phase === 2 && this.lanternToggle % 2 === 0;
+      this.whiteLanternPunished = false;
       this.showAccent(this.isWhiteLantern ? '白魂燈・勿射!' : '叮鈴——');
       if (this.isWhiteLantern && !this.hintWhiteShown) {
         this.hintWhiteShown = true;
@@ -1027,6 +1224,11 @@ class NightWatch extends Phaser.Scene {
         this.secondOrb = { x: x + 70, y: y - 16, fromX: x + 70, fromY: y - 16, born: this.timeMs, duration: scriptTiming.lanternFlightMs[phase] + 180 };
       }
       this.sfx.play('lanternRelease');
+    }
+    if (due === 'bell') {
+      this.bellRecoverAt = this.timeMs;
+      // docs/22 第二輪：下扣終點、鈴響、命中同一刻。沿用 bellHit 音色，音調壓低到 0.75 倍，和玩家射中鈴的清脆聲區別。
+      this.sfx.play('bellHit', 0.75);
     }
     if (due === 'bell' || due === 'ribbon') this.damage(moveTable[due].damage, due);
     finishMove(this.script, phase, this.timeMs);
@@ -1157,6 +1359,10 @@ class NightWatch extends Phaser.Scene {
         this.gestureLabels.forEach((lbl) => lbl.setVisible(false));
         this.controls.reset();
         this.boss.seal = 0;
+        // 鈴擊途中被打倒時，先收掉鈴擊姿勢圖，否則會蓋在倒下演出上面。
+        this.bellPoses.forEach((img) => img.setVisible(false));
+        this.bellFrame = undefined;
+        this.bossSprite.setAlpha(1);
         this.bossSprite.setVisible(true).setTexture('bride-unveiled');
         this.liveRigs.forEach((rig) => rig.draw(this.bossSprite, 0, false, 0, 0));
         this.spawnComicSfx(650, 250, '陰婚破散・伏魔!!', '#facc15', -6, 44);
@@ -1172,13 +1378,13 @@ class NightWatch extends Phaser.Scene {
           onComplete: () => {
             this.defeatAnimating = false;
             this.stats.timeMs = this.timeMs;
-            this.showPanel('win', '冥婚曲終', settlementText(this.stats), '重入喜堂');
+            this.showPanel('win', '冥婚曲終', settlementText(this.stats, difficultyModes[this.difficulty].label), '重入喜堂');
           },
         });
         return;
       }
       this.stats.timeMs = this.timeMs;
-      this.showPanel('loss', '你被留在喜堂', settlementText(this.stats), '重入喜堂');
+      this.showPanel('loss', '你被留在喜堂', settlementText(this.stats, difficultyModes[this.difficulty].label), '重入喜堂');
       return;
     }
     if (this.boss.phase === 1 && this.boss.hp <= tuning.maxBossHp / 2 && this.script.move === 'idle') {
@@ -1207,6 +1413,7 @@ class NightWatch extends Phaser.Scene {
     const drawRig = this.liveRigs.length > 0 && liveCastActive(elapsed);
     this.bossSprite.setVisible(!drawRig);
     this.liveRigs.forEach((rig, index) => rig.draw(this.bossSprite, elapsed, drawRig && index === Number(this.boss.seal === 0), blend, flinch));
+    this.updateBellPose();
     this.draw(t);
     this.updateHud();
   }
@@ -1276,13 +1483,10 @@ class NightWatch extends Phaser.Scene {
     drawSoulSeal(fx, this.core, this.timeMs, this.boss.coreUntil, tuning.coreMs, this.soulHitAt);
     this.drawCoreGem(t);
     const move = this.script.move;
-    if (move === 'bell') {
-      const bell = this.boss.seal > 0 ? this.anchor(-122, -279) : this.anchor(-136, -373);
-      for (let ring = 0; ring < 3; ring++) {
-        const spread = (t * 1.9 + ring / 3) % 1;
-        fx.lineStyle(2, gold, 0.75 * (1 - spread)).strokeEllipse(bell.x, bell.y, 26 + spread * 100, 18 + spread * 66);
-      }
-    }
+    // [舊代碼備查 2026-12-03] 舊版鈴擊畫三圈固定週期向外擴散的光圈：
+    //   for (ring 0..2) { spread = (t * 1.9 + ring / 3) % 1; strokeEllipse(bell, 26 + spread * 100, 18 + spread * 66); }
+    // 光圈節奏和命中時間無關（ME-04 指出），玩家無法靠它抓格擋時機。改為縮圈：縮到鈴身就是命中（docs/22 第二輪第 1 點）。
+    if (move === 'bell' && this.bellFrame) this.drawBellRing(fx, this.bellFrame);
     // [舊代碼備查 2026-12-03] 舊版這裡畫 drawRibbonStrike / drawRibbonCounter，生效後再用 ribbonExit 畫 180 ms 的飛出。
     const ribbonNow = move === 'ribbon' ? this.ribbonNow() : undefined;
     if (ribbonNow) {
@@ -1307,7 +1511,16 @@ class NightWatch extends Phaser.Scene {
       else drawRibbonShatter(fx, this.ribbonShatter, this.timeMs);
     }
     drawRibbonFailFlash(fx, this.timeMs - this.ribbonFailAt, W, H);
-    this.lanternSprite.setTint(this.isWhiteLantern ? 0xcffafe : 0xffffff);
+    // [舊代碼備查 2026-12-03] this.lanternSprite.setTint(this.isWhiteLantern ? 0xcffafe : 0xffffff);
+    // 舊版白燈只是把紅燈染淡藍，製作者實玩「看不出哪個白白的是甚麼」。改用輪廓不同的白燈圖（GB-09：靜音、小螢幕也要分得出）。
+    // 只在燈還在飛時決定外觀：燈抵達或被擊落後 isWhiteLantern 已重設，抵達與碎裂動畫要沿用原本的外觀。
+    if (this.orb) {
+      const look = this.isWhiteLantern && this.textures.exists('lantern-white') ? 'lantern-white' : 'lantern';
+      if (this.lanternSprite.texture.key !== look) {
+        // 紅燈原圖的燈身中心偏上（0.43），白燈圖的燈身在正中（0.5），換圖時一起換原點，讓命中判定圓對準燈身。
+        this.lanternSprite.setTexture(look).setOrigin(0.5, look === 'lantern-white' ? 0.5 : 0.43);
+      }
+    }
     if (this.orb && this.isWhiteLantern) {
       const r = lanternRadius(this.orb, this.timeMs);
       fx.lineStyle(3, 0xe0f2fe, 0.9).strokeCircle(this.orb.x, this.orb.y, r * 1.15);
@@ -1329,6 +1542,7 @@ class NightWatch extends Phaser.Scene {
     }
     const finished = drawLantern(fx, this.lanternSprite, {
       orb: this.orb, arrival: this.lanternArrival, burst: this.lanternBurst, contact: this.guardContact,
+      white: this.isWhiteLantern,
       timeMs: this.timeMs, realMs: this.realMs, width: W, height: H,
     });
     if (finished.arrival) this.lanternArrival = undefined;
