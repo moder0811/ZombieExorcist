@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"><meta name="theme-color" content="#091212"><title>陰界倖存戰 · 測試房</title>
+<!-- 陰界倖存戰原型的獨立測試入口（docs/24、docs/25）。不載入鬼新娘戰的任何介面與存檔，只跑一間色塊義莊。 -->
+<style>
+  html, body { margin: 0; height: 100%; background: #070b0b; overflow: hidden; }
+  body { display: grid; place-items: center; touch-action: none; -webkit-user-select: none; user-select: none; }
+  #survivor { width: min(100vw, 177.7778dvh); aspect-ratio: 16 / 9; }
+  #survivor canvas { display: block; }
+</style></head>
+<body><main id="survivor" aria-label="陰界倖存戰測試房"></main><script type="module" src="/src/survivor/main.ts"></script></body></html>
