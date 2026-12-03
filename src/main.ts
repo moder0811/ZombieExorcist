@@ -1451,6 +1451,9 @@ class NightWatch extends Phaser.Scene {
       warding: this.controls.warding,
       held: this.controls.held,
       ultReady: this.spirit >= ultCost && !this.gesture.active,
+      // 換符鈕顯示「實際會擲出的符」：咒力不夠時是聚氣符，玩家一眼看得出為什麼傷害變低。
+      element: spec.id,
+      ultCharge: this.spirit / ultCost,
     });
   }
 

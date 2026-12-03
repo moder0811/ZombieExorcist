@@ -16,17 +16,15 @@
 </section>
 <section id="touch-controls" class="fight" aria-label="螢幕操作" hidden>
   <div id="touch-aim"><strong aria-hidden="true">⊕</strong><span>瞄準</span></div>
+  <!-- [舊代碼備查 2026-12-04] 舊版右側：兩排純文字圓鈕（換符／五行陣 一排、格擋／擲符 一排），直徑 44–64 px。
+       換掉原因：製作者反映太簡陋、大小位置不像業界手遊。新版改成以擲符為圓心的弧形拇指區，每顆按鈕有圖示（public/art/icons，Gemini 繪製）。 -->
   <div class="touch-arc">
-    <div class="touch-subrow">
-      <button id="touch-element" type="button">換符</button>
-      <button id="touch-ult" type="button" disabled>五行陣</button>
-    </div>
-    <div class="touch-actions">
-      <button id="touch-guard" type="button" aria-pressed="false">格擋</button>
-      <button id="touch-fire" type="button" aria-pressed="false">擲符</button>
-    </div>
+    <button id="touch-fire" class="tbtn" type="button" aria-pressed="false" aria-label="擲符"><i class="ico" style="-webkit-mask-image:url(art/icons/fire.webp);mask-image:url(art/icons/fire.webp)"></i><small>擲符</small></button>
+    <button id="touch-guard" class="tbtn" type="button" aria-pressed="false" aria-label="格擋"><i class="ico" style="-webkit-mask-image:url(art/icons/guard.webp);mask-image:url(art/icons/guard.webp)"></i><small>格擋</small></button>
+    <button id="touch-element" class="tbtn" type="button" aria-label="換符"><i class="ico" style="-webkit-mask-image:url(art/icons/talisman-fire.webp);mask-image:url(art/icons/talisman-fire.webp)"></i><small>換符</small></button>
+    <button id="touch-ult" class="tbtn" type="button" disabled aria-label="五行陣"><i class="ico" style="-webkit-mask-image:url(art/icons/ult.webp);mask-image:url(art/icons/ult.webp)"></i><small>五行陣</small></button>
   </div>
-  <button id="touch-pause" type="button">暫停</button>
+  <button id="touch-pause" class="tbtn" type="button" aria-label="暫停"><i class="ico" style="-webkit-mask-image:url(art/icons/pause.webp);mask-image:url(art/icons/pause.webp)"></i></button>
 </section>
 <section id="rotate-hint" aria-label="請橫放手機" hidden><div class="rotate-card"><div class="rotate-phone" aria-hidden="true"></div><p class="rotate-title">請橫放手機遊玩</p><p class="rotate-note">橫向時畫面會鋪滿整個螢幕。手機鎖定了自動旋轉的話，先到控制中心解除。</p><button id="rotate-dismiss" type="button">繼續直向遊玩</button></div></section>
 <audio id="music-title" src="./audio/ghost-bride-title.wav" preload="none" loop></audio>
