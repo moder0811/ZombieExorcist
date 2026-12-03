@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="theme-color" content="#091212"><title>天師鬥殭屍 · 陰婚夜宴</title></head>
+<body><main id="play" aria-label="天師鬥殭屍"><section id="stage">
+<section id="game" aria-label="陰婚喜堂"></section>
+<header id="boss-hud" class="fight" hidden><div class="boss-caption"><span>守夜之敵</span><strong>鬼新娘</strong><span id="phase">一階</span></div><progress id="boss" max="2400" value="2400" aria-label="鬼新娘血量"></progress></header>
+<footer id="hud" class="fight" hidden>
+<div class="player"><span>護身符</span><progress id="ward" value="32" max="32" aria-label="護身符能量"></progress><span>氣血</span><progress id="hp" value="100" max="100" aria-label="氣血"></progress></div>
+<div id="stance"></div>
+<div class="ammo"><span>鎮魂符</span><strong aria-label="無限">∞</strong></div>
+</footer>
+<div id="keys" class="fight" hidden>左鍵擲符 · 右鍵橫劍 · 中鍵或 Esc 暫停</div>
+<section id="panel"><div class="panel-copy"><p class="chapter">第一夜　｜　陰婚夜宴</p><h1 id="title">天師鬥殭屍</h1><p id="description">紅蓋頭一掀，引魂鈴就響了。<br>亮圈出現時，連續打中引魂鈴破咒。</p><button id="action" disabled>踏入喜堂 <span aria-hidden="true">↗</span></button><button id="theme-preview" type="button">試聽首頁配樂</button><p class="controls">滑鼠瞄準　·　鍵盤操作</p></div></section>
+<button id="mute" type="button" aria-pressed="false">聲音開啟</button>
+<button id="input-mode" type="button" aria-pressed="false">螢幕操作</button>
+</section>
+<section id="touch-controls" class="fight" aria-label="螢幕操作" hidden>
+  <div id="touch-aim"><strong aria-hidden="true">⊕</strong><span>拖曳瞄準</span></div>
+  <div class="touch-actions">
+    <button id="touch-guard" type="button" aria-pressed="false">格擋</button>
+    <button id="touch-fire" type="button" aria-pressed="false">擲符</button>
+  </div>
+  <button id="touch-pause" type="button">暫停</button>
+</section>
+<audio id="music-title" src="./audio/ghost-bride-title.wav" preload="none" loop></audio>
+<audio id="music-battle" src="./audio/ghost-bride-battle.wav" preload="none" loop></audio>
+</main><script type="module" src="/src/main.ts"></script></body></html>
