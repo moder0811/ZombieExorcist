@@ -5,9 +5,11 @@ import { survivorTuning, type Vec, type Zombie } from './survivorRules';
 /**
  * 道士跑步圖表 pixel-taoist-run.png：128 × 144，每格 32 × 48，三列四格。
  * 第一列朝下（0–3）、第二列朝右（4–7）、第三列朝上（8–11）；朝左用朝右鏡射。
- * runFrameMs：每格 110 ms，四格一輪 0.44 秒。試玩假設：移動 260 px/s，一輪約前進 114 px，腳步不會看起來在滑。
+ * runFrameMs：每格 90 ms，四格一輪 0.36 秒。移動 320 px/s 時一輪前進約 115 px，和原本 260 px/s × 0.44 秒的步幅相同，腳步不會看起來在滑。
+ * [舊代碼備查 2026-12-04] 每格 110 ms（配 260 px/s）。速度改 320 後若不跟著加快步頻，一步跨得太遠、像在溜冰。
+ * 公式：每格毫秒 = 步幅 ÷ 速度 ÷ 4 × 1000 ≈ 114 ÷ 320 ÷ 4 × 1000 ≈ 89，取整 90。
  */
-export const runFrameMs = 110;
+export const runFrameMs = 90;
 export type Facing = 'down' | 'right' | 'left' | 'up';
 
 /** 由移動向量決定朝向：橫向分量較大就朝左右，否則朝上下。斜走時以主要方向為準。 */

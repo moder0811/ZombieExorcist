@@ -486,7 +486,8 @@ export class SurvivorScene extends Phaser.Scene {
       const d = Math.hypot(cur.x - start.x, cur.y - start.y);
       const k = d > T.joystickRadius ? T.joystickRadius / d : 1;
       ui.lineStyle(2, 0xf1ead9, 0.35).strokeCircle(start.x, start.y, T.joystickRadius);
-      ui.fillStyle(0xf1ead9, 0.35).fillCircle(start.x + (cur.x - start.x) * k, start.y + (cur.y - start.y) * k, 26);
+      // [舊代碼備查 2026-12-04] 搖桿頭半徑 26（配外圈 70）；外圈縮成 40 後頭也縮成 16，才看得出推到哪。
+      ui.fillStyle(0xf1ead9, 0.35).fillCircle(start.x + (cur.x - start.x) * k, start.y + (cur.y - start.y) * k, 16);
     }
 
     const ft = this.floatText;
