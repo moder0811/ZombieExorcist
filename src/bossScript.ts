@@ -1,8 +1,11 @@
 // 鬼新娘的出招表與排程。只放資料與純函式，不碰 Phaser，讓出招循環可以直接寫測試。
 // 自學關鍵字：表驅動設計（table-driven design）、有限狀態機（finite state machine）。
+import { paradeLead, paradeTiming } from './rageEasterEgg';
 
 export type Phase = 1 | 2;
-export type Move = 'lantern' | 'charge' | 'bell' | 'ribbon';
+// [舊代碼備查 2026-12-04] export type Move = 'lantern' | 'charge' | 'bell' | 'ribbon';
+// 新增 rage（百鬼迎親，EN-01）：不在固定循環裡，只由胸部惹怒插隊觸發（interjectMove）。
+export type Move = 'lantern' | 'charge' | 'bell' | 'ribbon' | 'rage';
 /** idle 是招式之間的空檔；turn 是半血轉階段的停拍，不屬於出招表。 */
 export type ScriptMove = Move | 'idle' | 'turn';
 
@@ -43,6 +46,8 @@ export const moveTable: Record<Move, { lead: Record<Phase, number>; damage: numb
   // [舊代碼備查 2026-12-03] ribbon: { lead: { 1: 950, 2: 950 }, damage: 25 },
   // 換掉原因：舊版紅綢只飛 255 ms、傷害比蓄力還低又能完全格擋，沒有壓迫感。新版拉長成三段並改為重傷 40。
   ribbon: { lead: { 1: ribbonLead, 2: ribbonLead }, damage: 40 },
+  // 百鬼迎親：前搖 = 怒喝 + 召喚 + 子彈時間（rageEasterEgg.ts 的 paradeLead）；damage 是「每漏一個目標」扣的氣血。
+  rage: { lead: { 1: paradeLead, 2: paradeLead }, damage: paradeTiming.missDamage },
 };
 
 export type RibbonStage = 'windup' | 'approach' | 'counter';
@@ -116,6 +121,17 @@ export function finishMove(script: BossScript, phase: Phase, now: number) {
 export function cancelMove(script: BossScript, now: number, recoveryMs: number) {
   script.move = 'idle';
   script.nextMove = now + recoveryMs;
+}
+
+/**
+ * 插隊出招：不照固定循環、也不等空檔間隔，只要目前是空檔就立刻開始這一招（百鬼迎親用）。
+ * 回傳是否成功；正在出別招或轉階段時回傳 false，呼叫端下一格再試。不推進 pattern，固定循環照原順序繼續。
+ */
+export function interjectMove(script: BossScript, move: Move, phase: Phase, now: number) {
+  if (script.move !== 'idle') return false;
+  script.move = move;
+  script.moveAt = now + moveTable[move].lead[phase];
+  return true;
 }
 
 /** 進入半血轉階段的停拍，停拍結束後由 dueMove 回報 'turn'。 */

@@ -15,6 +15,9 @@ import {
   type BellPoseBlend, type BellPoseKey, type BellStrikeFrame, type BellVariant,
 } from './bellStrike';
 import { LiveBrideRig, liveCastActive, liveBellAnchor } from './liveBrideRig';
+import {
+  createJiggle, createRageMeter, fanService, inChest, paradeLayout, paradeStage, paradeTargetAt, paradeTiming,
+} from './rageEasterEgg';
 import { createWard, isBroken, stepWard } from './ward';
 import { connectTouchControls } from './touchControls';
 import { drawCombatSight, type AimTarget } from './combatSight';
@@ -28,7 +31,7 @@ import {
 import { BattleMusic } from './battleMusic';
 import { drawGuardContact, guardEffectMs, guardQuality, guardStop, type GuardContact, type GuardSource } from './guardContact';
 import {
-  beginNextMove, cancelMove, createScript, dueMove, finishMove, moveTable, ribbonStage, ribbonTiming, scriptTiming, startTurn,
+  beginNextMove, cancelMove, createScript, dueMove, finishMove, interjectMove, moveTable, ribbonStage, ribbonTiming, scriptTiming, startTurn,
 } from './bossScript';
 import { resolvePlayerHit, whiteLanternBackfire } from './playerHit';
 import { PlayerInput } from './playerInput';
@@ -173,6 +176,20 @@ class NightWatch extends Phaser.Scene {
   /** 這次紅袖是否已進入子彈時間（用來只在進入那一刻播一次音效）。 */
   private ribbonRush = false;
   private ribbonHits = 0;
+  // ── EN-01 胸部惹怒與百鬼迎親（src/rageEasterEgg.ts）──
+  /** 惹怒計數（3 秒窗、門檻 8、之後每下 25%、每階段一次）。 */
+  private rageMeter = createRageMeter();
+  /** 胸部彈簧晃動；位移單位是 LiveBrideRig 的網格座標。 */
+  private jiggle = createJiggle();
+  /** 已觸發、等空檔插隊出招。 */
+  private rageQueued = false;
+  /** 怒喝立繪（與站姿同畫布，交叉淡入）。 */
+  private rageSprite?: Phaser.GameObjects.Image;
+  /** 怒喝立繪淡出的起點（百鬼迎親結束時記錄）。 */
+  private rageFadeAt = -10000;
+  /** 六個飛行目標的圖層與「是否已射落」。 */
+  private paradeSprites: Phaser.GameObjects.Image[] = [];
+  private paradeDown: boolean[] = [];
   // [舊代碼備查 2026-12-03] private ribbonExit?: { x: number; y: number; at: number };
   // 換掉原因：舊版生效後紅綢會再飛 180 ms 出畫面；新版改成擊破碎片（ribbonShatter）或重傷紅閃（ribbonFailAt）。
   private ribbonShatter?: RibbonShatter;
@@ -228,6 +245,10 @@ class NightWatch extends Phaser.Scene {
     this.load.image('bride-unveiled-bell-raised', 'art/ghost-bride-unveiled-bell-raised.webp');
     this.load.image('bride-unveiled-bell-mid', 'art/ghost-bride-unveiled-bell-downstroke-mid.webp');
     this.load.image('bride-unveiled-bell-down', 'art/ghost-bride-unveiled-bell-downstroke.webp');
+    // EN-01 百鬼迎親素材（docs/19〈百鬼迎親素材〉）。
+    this.load.image('bride-rage', 'art/ghost-bride-rage.webp');
+    this.load.image('paper-servant', 'art/paper-servant.webp');
+    this.load.image('paper-palanquin', 'art/paper-palanquin.webp');
   }
 
   create() {
@@ -260,9 +281,13 @@ class NightWatch extends Phaser.Scene {
     if (this.game.renderer.type === Phaser.WEBGL && this.textures.exists('bride') && this.textures.exists('bride-unveiled')) {
       this.liveRigs = [new LiveBrideRig(this, 0), new LiveBrideRig(this, 1)];
     }
+    // 怒喝立繪疊在新娘正上方，與站姿同畫布、同原點，所以位置大小直接照抄 bossSprite 就對齊（腳底誤差 < 2 px）。
+    if (this.textures.exists('bride-rage')) this.rageSprite = this.add.image(650, 600, 'bride-rage').setOrigin(0.5, 1).setVisible(false);
     this.fx = this.add.graphics();
     this.lanternSprite = this.add.image(0, 0, 'lantern').setOrigin(0.5, 0.43).setVisible(false);
     this.soulCore = this.add.image(0, 0, 'soul-core').setVisible(false);
+    // 百鬼迎親的六個目標，畫在新娘前面、準心後面。
+    this.paradeSprites = paradeLayout.map((t) => this.add.image(0, 0, t.kind === 'servant' ? 'paper-servant' : 'paper-palanquin').setVisible(false));
     this.sights = this.add.graphics().setDepth(4);
     this.feedback = new HitFeedback(this);
     this.sword = this.add.image(1080, 790, 'sword').setDepth(1).setOrigin(0.73, 0.86).setVisible(false);
@@ -483,6 +508,12 @@ class NightWatch extends Phaser.Scene {
     this.hideRibbonCountdown();
     this.ribbonRush = false;
     this.ribbonHits = 0;
+    this.rageMeter.reset();
+    this.jiggle.reset();
+    this.rageQueued = false;
+    this.rageFadeAt = -10000;
+    this.rageSprite?.setVisible(false);
+    this.paradeSprites.forEach((s) => s.setVisible(false));
     this.soulHitAt = -10000;
     this.lanternBurst = this.lanternArrival = undefined;
     this.cameras.main.resetFX();
@@ -576,6 +607,34 @@ class NightWatch extends Phaser.Scene {
     const texture = this.boss.seal > 0 ? 'bride' : 'bride-unveiled';
     const { width: sourceWidth, height: sourceHeight } = this.textures.getFrame(texture);
     return this.textures.getPixelAlpha(Math.floor(u * sourceWidth), Math.floor(v * sourceHeight), texture) >= 160;
+  }
+
+  /**
+   * 畫面座標換成 LiveBrideRig 的網格座標（512 × 768），再問是否落在胸部判定區。
+   * 換算和 hitsBride 相同：先轉回新娘未旋轉的座標系，除以顯示寬高得到 0–1 的 u、v，再乘網格大小。
+   */
+  private hitsChest(x: number, y: number) {
+    const dx = x - this.bossSprite.x;
+    const dy = y - this.bossSprite.y;
+    const angle = this.bossSprite.rotation;
+    const u = (dx * Math.cos(angle) + dy * Math.sin(angle)) / 327.68 + 0.5;
+    const v = (-dx * Math.sin(angle) + dy * Math.cos(angle)) / 491.52 + 1;
+    const p = { x: u * 512, y: v * 768 };
+    return { inside: inChest(this.boss.seal > 0 ? 'veiled' : 'unveiled', p), p };
+  }
+
+  /** 百鬼迎親目前的分段；不在百鬼迎親時回傳 undefined。 */
+  private paradeNow() {
+    if (this.script.move !== 'rage') return undefined;
+    return paradeStage(this.script.moveAt - this.timeMs);
+  }
+
+  /** 第 i 個目標此刻的位置與大小（已射落或還沒出現時 visible 為 false）。 */
+  private paradeTarget(i: number) {
+    const now = this.paradeNow();
+    if (!now || this.paradeDown[i]) return undefined;
+    const t = paradeTargetAt(i, now.stage, now.progress, this.timeMs);
+    return t.visible ? t : undefined;
   }
 
   private bellPoint(relativeMs: number) {
@@ -672,6 +731,32 @@ class NightWatch extends Phaser.Scene {
     return weakPointAt(cuff, this.timeMs);
   }
 
+  /**
+   * 畫百鬼迎親：紙人與喜轎的位置／大小、子彈時間的紅暈與倒數（沿用紅袖那組倒數大字）。
+   * 圖片本身是透明底 webp，直接 setDisplaySize 依 paradeTargetAt 給的 size 縮放；轎子比紙人寬，寬高比各自保留。
+   */
+  private drawParade(fx: Phaser.GameObjects.Graphics) {
+    const now = this.paradeNow();
+    this.paradeSprites.forEach((sprite, i) => {
+      const t = this.paradeTarget(i);
+      if (!t) { sprite.setVisible(false); return; }
+      const ratio = sprite.width / sprite.height;
+      sprite.setVisible(true).setPosition(t.x, t.y).setDisplaySize(t.size * ratio, t.size)
+        .setRotation(Math.sin(this.timeMs / 240 + i) * 0.08);
+    });
+    if (!now) return;
+    const vignette = now.stage === 'counter' ? 1 : now.stage === 'summon' ? now.progress * 0.6 : 0;
+    drawRedVignette(fx, vignette, W, H);
+    if (now.stage !== 'counter') { this.hideRibbonCountdown(); return; }
+    const left = now.realLeftMs / 1000;
+    const beat = 1 - (left % 1);
+    const down = this.paradeDown.filter(Boolean).length;
+    this.ribbonCountdown.setVisible(true).setText(left.toFixed(1))
+      .setScale(1 + Math.max(0, 0.25 - beat) * 1.2)
+      .setColor(left < 0.7 ? '#ff8a8a' : '#ffe9b0');
+    this.ribbonCountdownLabel.setVisible(true).setText('射落迎親隊 ' + down + ' / ' + paradeLayout.length);
+  }
+
   /** 收起子彈時間的倒數大字與小標。 */
   private hideRibbonCountdown() {
     this.ribbonCountdown.setVisible(false);
@@ -705,6 +790,15 @@ class NightWatch extends Phaser.Scene {
   }
 
   private classifyAim(x: number, y: number): AimTarget {
+    // 百鬼迎親：目標擋在所有東西前面，最先判定。判定半徑 = 顯示大小 × 0.4（觸控 × 0.5），最小 26 px。
+    if (this.script.move === 'rage') {
+      const touch = document.body.classList.contains('screen-controls');
+      for (let i = 0; i < paradeLayout.length; i++) {
+        const t = this.paradeTarget(i);
+        const r = t && Math.max(26, t.size * (touch ? 0.5 : 0.4));
+        if (t && r && inEllipse(x, y, t.x, t.y, r, r)) return 'parade';
+      }
+    }
     // [舊代碼備查 2026-12-03] const ribbonRadius = document.body.classList.contains('screen-controls') ? 58 : 47;
     const ribbon = this.ribbonTarget();
     const ribbonRadius = this.ribbonRadius();
@@ -897,6 +991,28 @@ class NightWatch extends Phaser.Scene {
         this.spark(x, y, spec.color, 235);
         this.sfx.play('lanternBreak');
       }
+    } else if (target === 'parade') {
+      // 射落最近的一個（同一點可能疊到兩個時只打掉一個）。
+      let best = -1;
+      let bestD = Infinity;
+      paradeLayout.forEach((_, i) => {
+        const t = this.paradeTarget(i);
+        if (!t) return;
+        const d = Math.hypot(t.x - x, t.y - y);
+        if (d < bestD) { bestD = d; best = i; }
+      });
+      if (best >= 0) {
+        this.paradeDown[best] = true;
+        this.spark(x, y, 0xffb36b, 260);
+        this.sfx.play('lanternBreak');
+        const left = this.paradeDown.filter((d) => !d).length;
+        if (left === 0) {
+          this.spawnComicSfx(640, 300, '百鬼退散!!', '#82f9d1', -6, 46);
+          this.hitStop(hitStopMs.interrupt);
+          // 全部射落就提早收招：把生效時間拉到現在，下一幀 resolveParade 結算（0 個漏網＝不扣血），不讓玩家空等慢動作跑完。
+          this.script.moveAt = this.timeMs;
+        }
+      }
     } else if (target === 'veil') {
       const previousSeal = this.boss.seal;
       shootEnemy(this.boss, 'seal', this.timeMs);
@@ -925,6 +1041,7 @@ class NightWatch extends Phaser.Scene {
         if (target === 'body') this.reactToAim(x, y);
         else this.soulHitAt = this.timeMs;
       }
+      if (target === 'body' && fanService) this.chestHit(x, y);
       this.spark(x, y, target === 'core' ? teal : spec.color);
       this.sfx.play(target === 'core' ? 'coreHit' : 'bossHit');
     } else {
@@ -963,6 +1080,73 @@ class NightWatch extends Phaser.Scene {
     this.taunt.setPosition(x + bounce * 9, Math.max(125, this.seal.y + 24 - age * 0.014))
       .setScale(0.90 + bounce * 0.26).setRotation((rightSide ? -0.14 : 0.14) + bounce * 0.13)
       .setAlpha(Math.min(1, (1250 - age) / 245));
+  }
+
+  /**
+   * 打中胸部（EN-01）：每次都晃；魂印沒露出時累計惹怒，觸發後排隊等空檔放百鬼迎親。
+   * 晃動方向：從命中點往外推、再往下壓一點（像被戳到），速度單位是網格座標／秒。
+   */
+  private chestHit(x: number, y: number) {
+    const { inside, p } = this.hitsChest(x, y);
+    if (!inside) return;
+    const zone = this.boss.seal > 0 ? { x: 283, y: 206 } : { x: 296, y: 182 };
+    const dx = p.x - zone.x;
+    const dy = p.y - zone.y;
+    const len = Math.hypot(dx, dy) || 1;
+    this.jiggle.impulse((-dx / len) * 120, 260 + (-dy / len) * 80);
+    const result = this.rageMeter.hit(this.timeMs, this.boss.phase, this.boss.seal === 0);
+    if (result === 'trigger') {
+      this.rageQueued = true;
+      this.showAccent('……！');
+    }
+  }
+
+  /**
+   * 百鬼迎親生效：子彈時間結束時還沒射落的目標，每個扣 paradeTiming.missDamage 氣血。
+   * 暫定不能格擋（是否經過護身符移交 ME-04），所以不走 damage()，直接扣氣血並播受擊演出。
+   */
+  private resolveParade() {
+    const misses = this.paradeDown.filter((d) => !d).length;
+    this.paradeDown = paradeLayout.map(() => true);
+    this.rageFadeAt = this.timeMs;
+    this.hideRibbonCountdown();
+    if (misses === 0) return;
+    const amount = misses * paradeTiming.missDamage;
+    this.stats.hits++;
+    this.loseHp(amount);
+    this.feedback.number(W * 0.34, H * 0.78, amount, 'player', this.timeMs);
+    this.ribbonFailAt = this.timeMs;
+    this.showAccent(misses >= 4 ? '迎親隊撞上了！' : '漏了 ' + misses + ' 個！');
+    this.shake(misses >= 3 ? 'heavy' : 'hurt');
+    if (misses >= 3) this.hitStop(hitStopMs.heavyHit);
+    this.sfx.play('hurt');
+  }
+
+  /**
+   * 怒喝立繪：百鬼迎親期間由站姿交叉淡入（250 ms），結束後 300 ms 淡出。
+   * 淡入淡出公式沿用鈴擊姿勢：上層透明度 = t，下層 = 1 − max(0, 2t − 1)²，重疊時人物不會變淡。
+   */
+  private updateRagePose() {
+    const rage = this.rageSprite;
+    if (!rage) return;
+    let t = 0;
+    if (this.script.move === 'rage') {
+      const elapsed = this.timeMs - (this.script.moveAt - moveTable.rage.lead[this.boss.phase]);
+      t = Math.min(1, Math.max(0, elapsed / 250));
+    } else if (this.timeMs - this.rageFadeAt < 300) {
+      t = 1 - (this.timeMs - this.rageFadeAt) / 300;
+    }
+    if (t <= 0 || this.defeatAnimating) {
+      if (rage.visible) {
+        rage.setVisible(false);
+        if (!this.defeatAnimating) this.bossSprite.setAlpha(1);
+      }
+      return;
+    }
+    const { x, y, rotation } = this.bossSprite;
+    rage.setVisible(true).setPosition(x, y).setRotation(rotation).setDisplaySize(327.68, 491.52).setAlpha(t);
+    const fade = Math.max(0, 2 * t - 1);
+    this.bossSprite.setAlpha(1 - fade * fade);
   }
 
   private sealBroken() {
@@ -1186,6 +1370,18 @@ class NightWatch extends Phaser.Scene {
    */
   private attack() {
     const phase = this.boss.phase;
+    // 惹怒已觸發：等到空檔、場上沒有紅魂燈時插隊出百鬼迎親，不等出招間隔。
+    if (this.rageQueued && !this.orb && interjectMove(this.script, 'rage', phase, this.timeMs)) {
+      this.rageQueued = false;
+      this.paradeDown = paradeLayout.map(() => false);
+      // 不走 speak()：speak 會播既有的語音檔，台詞對不上。這裡只顯示文字泡泡。
+      this.tauntDuration = 1700;
+      this.taunt.setText('無禮之徒！\n迎親隊——起轎！');
+      this.tauntStarted = this.timeMs;
+      this.spawnComicSfx(640, 200, '百鬼迎親', '#ff8a78', -4, 52);
+      this.shake('unveil');
+      this.sfx.play('phaseTurn');
+    }
     const started = beginNextMove(this.script, phase, this.timeMs, !!this.orb);
     if (started === 'lantern') this.lanternReleaseAt = this.script.moveAt;
     if (started === 'charge') {
@@ -1249,6 +1445,7 @@ class NightWatch extends Phaser.Scene {
       this.sfx.play('bellHit', 0.75);
     }
     if (due === 'bell' || due === 'ribbon') this.damage(moveTable[due].damage, due);
+    if (due === 'rage') this.resolveParade();
     finishMove(this.script, phase, this.timeMs);
   }
 
@@ -1318,12 +1515,16 @@ class NightWatch extends Phaser.Scene {
     }
     const inputStep = Math.min(dt, 64);
     // [舊代碼備查 2026-12-03] const counterTime = this.script.move === 'ribbon' && this.script.moveAt - this.timeMs <= rushMs;
+    // 2026-12-04：百鬼迎親的子彈時間與紅袖共用同一套「慢動作」，倍率各自從自己的表讀。
     const counterTime = this.ribbonNow()?.stage === 'counter';
+    const paradeSlow = this.paradeNow()?.stage === 'counter';
     const timeScale = this.gesture.active
       ? ULTIMATE_REGISTRY[this.gesture.ultId].bulletTimeScale
       : counterTime
         ? ribbonTiming.slowFactor
-        : 1;
+        : paradeSlow
+          ? paradeTiming.slowFactor
+          : 1;
     const step = inputStep * timeScale;
     this.realMs += inputStep;
     if (this.gesture.active && this.realMs >= this.gesture.expiresAt) {
@@ -1428,10 +1629,18 @@ class NightWatch extends Phaser.Scene {
     const texture = cast > 0 ? pose + '-cast-' + cast : frame === 0 ? pose : pose + '-motion-' + frame;
     this.bossSprite.setTexture(texture);
     this.bossSprite.setDisplaySize(327.68, 491.52);
-    const drawRig = this.liveRigs.length > 0 && liveCastActive(elapsed);
+    // 胸部晃動要靠變形網格顯示：彈簧還在擺、而且不是鈴擊姿勢圖或怒喝立繪蓋在上面時，才切到網格。
+    const jiggleOffset = this.jiggle.step(step);
+    const bellCovering = move === 'bell' || this.timeMs - this.bellRecoverAt < 300;
+    const jiggling = fanService && this.jiggle.active() && !bellCovering && move !== 'rage';
+    // [舊代碼備查 2026-12-04] const drawRig = this.liveRigs.length > 0 && liveCastActive(elapsed);
+    const drawRig = this.liveRigs.length > 0 && (liveCastActive(elapsed) || jiggling);
     this.bossSprite.setVisible(!drawRig);
-    this.liveRigs.forEach((rig, index) => rig.draw(this.bossSprite, elapsed, drawRig && index === Number(this.boss.seal === 0), blend, flinch));
+    // [舊代碼備查 2026-12-04] rig.draw(this.bossSprite, elapsed, drawRig && index === Number(this.boss.seal === 0), blend, flinch)
+    this.liveRigs.forEach((rig, index) => rig.draw(this.bossSprite, elapsed, drawRig && index === Number(this.boss.seal === 0), blend, flinch,
+      jiggling ? jiggleOffset : undefined));
     this.updateBellPose();
+    this.updateRagePose();
     this.draw(t);
     this.updateHud();
   }
@@ -1539,7 +1748,8 @@ class NightWatch extends Phaser.Scene {
           .setColor(left < 0.7 ? '#ff8a8a' : '#ffe9b0');
         this.ribbonCountdownLabel.setVisible(true).setText('擊破袖口 ' + this.ribbonHits + ' / ' + ribbonTiming.breakHits);
       } else this.hideRibbonCountdown();
-    } else this.hideRibbonCountdown();
+    } else if (move !== 'rage') this.hideRibbonCountdown();
+    this.drawParade(fx);
     if (this.ribbonShatter) {
       if (this.timeMs - this.ribbonShatter.at >= 520) this.ribbonShatter = undefined;
       else drawRibbonShatter(fx, this.ribbonShatter, this.timeMs);

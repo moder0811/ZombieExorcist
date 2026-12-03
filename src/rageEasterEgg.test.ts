@@ -1,0 +1,113 @@
+// EN-01 惹怒計數、彈簧晃動與百鬼迎親時間軸的測試（docs/討論紀錄/20261204_0030_EN-01_胸部惹怒與百鬼迎親.md 第三節）。
+import { describe, expect, it } from 'vitest';
+import {
+  chestZones, createJiggle, createRageMeter, inChest, paradeCounterGameMs, paradeLayout, paradeLead, paradeStage,
+  paradeTargetAt, paradeTiming, rageTuning,
+} from './rageEasterEgg';
+
+/** 每 185 ms 打一下（火符射速），回傳每下的結果。 */
+const spam = (meter: ReturnType<typeof createRageMeter>, n: number, phase = 1, start = 0, coreExposed = false) =>
+  Array.from({ length: n }, (_, i) => meter.hit(start + i * 185, phase, coreExposed));
+
+describe('惹怒計數', () => {
+  it('門檻前（含第 8 下）不會觸發，即使骰子每次都中', () => {
+    const r = spam(createRageMeter(() => 0), rageTuning.threshold);
+    expect(r.every((x) => x === 'counted')).toBe(true);
+  });
+
+  it('第 9 下起每下 25%：骰到 < 0.25 才觸發', () => {
+    const rolls = [0.9, 0.5, 0.1];
+    const meter = createRageMeter(() => rolls.shift() ?? 0.9);
+    const r = spam(meter, 11);
+    expect(r.slice(8)).toEqual(['counted', 'counted', 'trigger']);
+  });
+
+  // 每 450 ms 一下：3 秒窗內最多 7 下（0、450 … 2700），湊不滿 8。（初版寫 400 ms，窗內剛好 8 下，算錯已更正）
+  it('3 秒時間窗：慢慢打（每 450 ms 一下）永遠湊不滿 8 下', () => {
+    const meter = createRageMeter(() => 0);
+    const r = Array.from({ length: 40 }, (_, i) => meter.hit(i * 450, 1, false));
+    expect(r.includes('trigger')).toBe(false);
+    expect(meter.count(39 * 450)).toBeLessThan(rageTuning.threshold);
+  });
+
+  it('魂印露出時不計數', () => {
+    const meter = createRageMeter(() => 0);
+    expect(spam(meter, 20, 1, 0, true).every((x) => x === 'paused')).toBe(true);
+    expect(meter.count(20 * 185)).toBe(0);
+  });
+
+  it('同一階段只觸發一次；換階段可以再觸發', () => {
+    const meter = createRageMeter(() => 0);
+    const first = spam(meter, 9, 1);
+    expect(first[8]).toBe('trigger');
+    expect(spam(meter, 20, 1, 10000).every((x) => x === 'spent')).toBe(true);
+    expect(spam(meter, 9, 2, 20000)[8]).toBe('trigger');
+  });
+
+  it('狂打時平均約 2 秒內觸發（固定種子 2,000 次）', () => {
+    let seed = 7;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    let total = 0;
+    for (let k = 0; k < 2000; k++) {
+      const meter = createRageMeter(rand);
+      let i = 0;
+      while (meter.hit(i * 185, 1, false) !== 'trigger') i++;
+      total += i * 185;
+    }
+    const avg = total / 2000;
+    expect(avg).toBeGreaterThan(1500);
+    expect(avg).toBeLessThan(2400);
+  });
+});
+
+describe('胸部判定區', () => {
+  it('兩側中心都在判定區內，魂印位置也在（所以需要「魂印露出不計數」）', () => {
+    for (const v of ['veiled', 'unveiled'] as const) {
+      for (const s of chestZones[v].sides) expect(inChest(v, s)).toBe(true);
+    }
+    expect(inChest('veiled', { x: 279, y: 199 })).toBe(true);
+    expect(inChest('veiled', { x: 283, y: 300 })).toBe(false);
+  });
+});
+
+describe('彈簧晃動', () => {
+  it('打一下會擺動、最後停回原位，位移不超過上限', () => {
+    const j = createJiggle();
+    j.impulse(0, 400);
+    let max = 0;
+    let crossings = 0;
+    let prev = 0;
+    for (let i = 0; i < 180; i++) {
+      const p = j.step(1000 / 60);
+      max = Math.max(max, Math.abs(p.y));
+      if (prev > 0 && p.y < 0) crossings++;
+      prev = p.y;
+    }
+    expect(max).toBeLessThanOrEqual(14);
+    expect(crossings).toBeGreaterThanOrEqual(2);
+    expect(j.active()).toBe(false);
+  });
+});
+
+describe('百鬼迎親時間軸', () => {
+  it('總前搖 = 怒喝 + 召喚 + 子彈時間（遊戲毫秒）', () => {
+    expect(paradeLead).toBe(paradeTiming.roarMs + paradeTiming.summonMs + paradeTiming.counterRealMs * paradeTiming.slowFactor);
+  });
+
+  it('分段：最後 625 ms 是子彈時間，實際剩餘時間換算正確', () => {
+    expect(paradeStage(paradeLead)?.stage).toBe('roar');
+    expect(paradeStage(paradeCounterGameMs + 1)?.stage).toBe('summon');
+    const c = paradeStage(paradeCounterGameMs / 2)!;
+    expect(c.stage).toBe('counter');
+    expect(c.realLeftMs).toBeCloseTo(paradeTiming.counterRealMs / 2);
+    expect(paradeStage(0)).toBeUndefined();
+  });
+
+  it('子彈時間結束時六個目標都抵達終點並放大', () => {
+    paradeLayout.forEach((t, i) => {
+      const p = paradeTargetAt(i, 'counter', 1, 0);
+      expect(p.size).toBeGreaterThan(140);
+      expect(Math.abs(p.x - t.to.x)).toBeLessThan(15);
+    });
+  });
+});

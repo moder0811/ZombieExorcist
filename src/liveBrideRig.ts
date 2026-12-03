@@ -1,4 +1,5 @@
 import type Phaser from 'phaser';
+import { chestZones } from './rageEasterEgg';
 
 type Point = { x: number; y: number };
 type Angles = { shoulder: number; elbow: number; wrist: number; cloth: number; eye: number };
@@ -51,6 +52,24 @@ function blend(a: Point, b: Point, weight: number): Point {
   return { x: a.x + (b.x - a.x) * weight, y: a.y + (b.y - a.y) * weight };
 }
 
+/**
+ * 胸部晃動（EN-01）：兩側各以中心點算權重 w = (1 − d²)²（d = 距離 ÷ 半徑），越靠中心跟著位移越多、邊緣平滑歸零，
+ * 不會在衣服邊緣撕出硬邊。兩側用同一個彈簧位移，右側小一點（× 0.85），看起來不像整塊同步移動。
+ */
+export function jiggleOffset(p: Point, index: number, jiggle: Point): Point {
+  const zone = chestZones[index === 0 ? 'veiled' : 'unveiled'];
+  let x = 0;
+  let y = 0;
+  zone.sides.forEach((c, side) => {
+    const d2 = ((p.x - c.x) ** 2 + (p.y - c.y) ** 2) / zone.radius ** 2;
+    if (d2 >= 1) return;
+    const w = (1 - d2) ** 2 * (side === 0 ? 1 : 0.85);
+    x += jiggle.x * w;
+    y += jiggle.y * w;
+  });
+  return { x, y };
+}
+
 function skin(p: Point, pose: (typeof artwork)[number], angles: Angles, flinch = 0): Point {
   const shoulder = rotate(p, pose.shoulder, angles.shoulder);
   const forearm = rotate(rotate(p, pose.elbow, angles.elbow), pose.shoulder, angles.shoulder);
@@ -92,9 +111,12 @@ export class LiveBrideRig {
 
   constructor(scene: Phaser.Scene, index: number) {
     const pose = artwork[index];
-    const xs = [0, 24, 48, 72, 96, 120, 144, 168, 192, 216, 232, 244, 256, 268, 280, 304, 384, 448, 512];
+    // [舊代碼備查 2026-12-04] const xs = [0, 24, 48, 72, 96, 120, 144, 168, 192, 216, 232, 244, 256, 268, 280, 304, 384, 448, 512];
+    // 加 292、316、328、340、352：原本 304 到 384 之間沒有頂點，右側胸部晃動時只會整塊歪掉；加密後變形才圓順。
+    const xs = [0, 24, 48, 72, 96, 120, 144, 168, 192, 216, 232, 244, 256, 268, 280, 292, 304, 316, 328, 340, 352, 384, 448, 512];
     const ys = Array.from({ length: 33 }, (_, i) => i * 24);
-    ys.push(84, 96, 108, 120);
+    // 84–120 是原本為鈴與手臂加密的列；156–228 是 2026-12-04 為胸部晃動加密的列。
+    ys.push(84, 96, 108, 120, 156, 180, 204, 228);
     const rows = [...new Set(ys)].sort((a, b) => a - b);
     const points: number[] = [];
     const uv: number[] = [];
@@ -121,11 +143,18 @@ export class LiveBrideRig {
     }));
     this.mesh.ignoreDirtyCache = true;
     this.pose = pose;
+    this.index = index;
   }
+
+  private readonly index: number;
 
   private readonly pose: (typeof artwork)[number];
 
-  draw(sprite: Phaser.GameObjects.Image, elapsed: number, visible: boolean, strength = 1, flinch = 0) {
+  /**
+   * 依出招時間與晃動位移更新網格。jiggle 是胸部彈簧位移（網格單位），沒有晃動時傳 undefined。
+   * [舊代碼備查 2026-12-04] draw(sprite, elapsed, visible, strength = 1, flinch = 0)：多了 jiggle 參數，其餘不變。
+   */
+  draw(sprite: Phaser.GameObjects.Image, elapsed: number, visible: boolean, strength = 1, flinch = 0, jiggle?: Point) {
     this.mesh.setVisible(visible);
     if (!visible) return;
     this.mesh.setPosition(sprite.x, sprite.y).setRotation(sprite.rotation);
@@ -136,6 +165,11 @@ export class LiveBrideRig {
     };
     for (const { vertex, point } of this.bound) {
       const moved = skin(point, this.pose, angles, flinch);
+      if (jiggle) {
+        const j = jiggleOffset(point, this.index, jiggle);
+        moved.x += j.x;
+        moved.y += j.y;
+      }
       vertex.x = moved.x - 256;
       vertex.y = 768 - moved.y;
     }

@@ -1,11 +1,12 @@
 import type Phaser from 'phaser';
 
 type Point = { x: number; y: number };
-export type AimTarget = 'none' | 'blocked' | 'body' | 'veil' | 'bell' | 'core' | 'lantern' | 'ribbon';
+// 2026-12-04 新增 parade：百鬼迎親的紙紮童僕與紙花轎（EN-01）。
+export type AimTarget = 'none' | 'blocked' | 'body' | 'veil' | 'bell' | 'core' | 'lantern' | 'ribbon' | 'parade';
 
 const colors = {
   none: 0xf1ebdc, blocked: 0xa285bc, body: 0xffe1a3, veil: 0xffa9d0,
-  bell: 0xffce67, core: 0x82f9d1, lantern: 0xff9d84, ribbon: 0x9dffd2,
+  bell: 0xffce67, core: 0x82f9d1, lantern: 0xff9d84, ribbon: 0x9dffd2, parade: 0xffb36b,
 };
 const ink = 0x101819;
 

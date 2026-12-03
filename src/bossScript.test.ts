@@ -102,3 +102,21 @@ describe('紅袖逼近的分段', () => {
     expect(ribbonStage(ribbonCounterGameMs + 1)?.progress).toBeCloseTo(1, 2);
   });
 });
+
+// 2026-12-04 新增：EN-01 百鬼迎親插隊。
+import { interjectMove } from './bossScript';
+describe('插隊出招（百鬼迎親）', () => {
+  it('空檔時立刻開始、不推進固定循環；出招中不能插隊', () => {
+    const script = createScript();
+    expect(interjectMove(script, 'rage', 1, 100)).toBe(true);
+    expect(script.move).toBe('rage');
+    expect(script.moveAt).toBe(100 + moveTable.rage.lead[1]);
+    expect(script.pattern).toBe(0);
+    expect(interjectMove(script, 'rage', 1, 200)).toBe(false);
+  });
+
+  it('百鬼迎親不在固定循環裡', () => {
+    expect(sequences[1].includes('rage')).toBe(false);
+    expect(sequences[2].includes('rage')).toBe(false);
+  });
+});
