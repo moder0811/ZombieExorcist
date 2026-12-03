@@ -10,7 +10,7 @@ export class PlayerInput {
   warding = false;
   /** 開始格擋時的遊戲時間（受子彈時間影響），用於劍的動作。 */
   guardStart = -1000;
-  /** 開始格擋時的真實時間（不受子彈時間影響），用於 165ms 精準格擋判定。 */
+  /** 開始格擋時的真實時間（不受子彈時間影響），用於精準格擋判定（guardContact.ts 的 perfectGuardMs）。 */
   guardPressedAt = -1000;
 
   /** 重設為開戰狀態。 */

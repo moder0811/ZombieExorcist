@@ -9,9 +9,18 @@ export type GuardContact = {
   perfect: boolean;
 };
 
+/**
+ * 精準格擋窗（真實毫秒）：命中前這段時間內才按下格擋並按住到命中，算精準。
+ * [舊代碼備查 2026-12-04] 原為寫死的 165。換掉原因：製作者希望看到鈴擊縮圈變青綠再按也來得及；
+ * 人眼看到變化再按鍵約需 0.25 秒，165 ms 幾乎只能靠預判。改為 250 並抽成常數，鈴擊縮圈換色（bellStrike.ts）共用同一個值。
+ */
+export const perfectGuardMs = 250;
+
+/** 依「是否按住」與「按下到命中經過多久」判定格擋品質：沒按＝none、窗內＝perfect、更早按下＝normal。 */
 export function guardQuality(held: boolean, heldForMs: number) {
   if (!held) return 'none';
-  return heldForMs >= 0 && heldForMs <= 165 ? 'perfect' : 'normal';
+  // [舊代碼備查 2026-12-04] return heldForMs >= 0 && heldForMs <= 165 ? 'perfect' : 'normal';
+  return heldForMs >= 0 && heldForMs <= perfectGuardMs ? 'perfect' : 'normal';
 }
 
 export const guardStop = (perfect: boolean) => perfect ? 185 : 145;

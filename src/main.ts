@@ -1024,7 +1024,7 @@ class NightWatch extends Phaser.Scene {
 
   /**
    * 鈴擊縮圈：停住時一圈最大的淡金圈「預告」，下扣 400 ms 內縮到鈴身，縮到底就是命中。
-   * 進入精準窗（最後 165 ms）換成青綠色並加粗——看到變色就按，就是精準格擋。
+   * 進入精準窗（最後 perfectGuardMs，250 ms）換成青綠色並加粗——看到變色就按，就是精準格擋。
    * 內圈固定大小，標出「縮到哪裡算到底」。
    */
   private drawBellRing(fx: Phaser.GameObjects.Graphics, frame: BellStrikeFrame) {

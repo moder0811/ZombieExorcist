@@ -1,8 +1,9 @@
 // 鈴擊時間軸：抬鈴 → 停住 → 下扣 → 命中（docs/22 第二輪第 1 點）。純函式，不碰 Phaser，方便單元測試。
 // 比喻：像接球。不要讓玩家「看到下扣才反應」，而是「跟著下扣的手一起按」——下扣固定 400 ms，
-// 做完的那一刻就是命中；精準格擋的 165 ms 正好落在下扣的後半段。
+// 做完的那一刻就是命中；精準格擋窗（2026-12-04 起 250 ms）落在下扣的後半段。
 // 自學關鍵字：telegraph（攻擊預告）、anticipation（預備動作）、easing（緩動曲線）。
 import { moveTable, type Phase } from './bossScript';
+import { perfectGuardMs } from './guardContact';
 
 /**
  * 鈴擊分段數值。總長由 moveTable.bell.lead 決定（一階 1,600、二階 1,200 ms），停住 = 總長 − 抬鈴 − 下扣。
@@ -12,7 +13,8 @@ export const bellStrikeTiming = {
   raiseMs: { 1: 500, 2: 400 } as Record<Phase, number>,
   downMs: 400,
   /** 和 guardContact.ts 的精準格擋窗一致；縮圈在這段換色，提示「現在按就是精準」。 */
-  perfectMs: 165,
+  // [舊代碼備查 2026-12-04] perfectMs: 165,（改為直接引用 perfectGuardMs，避免兩處數字不同步）
+  perfectMs: perfectGuardMs,
 };
 
 /** 鈴在三張圖（1024 × 1536 原圖座標）裡的位置，用來算縮圈圓心。由像素取色找出鈴身中心。 */
@@ -32,7 +34,7 @@ export type BellStrikeFrame = {
   down: number;
   /** 縮圈大小：1 = 最大，0 = 縮到鈴身（命中）。抬鈴段維持 1，從停住開始一路線性縮到命中。 */
   ring: number;
-  /** 是否已進入精準格擋窗（命中前 165 ms 內）。 */
+  /** 是否已進入精準格擋窗（命中前 perfectGuardMs 內）。 */
   perfect: boolean;
 };
 
