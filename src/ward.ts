@@ -4,7 +4,9 @@ export function createWard() {
   return { energy: wardTuning.capacity, resumeAt: 0 };
 }
 
-type Ward = ReturnType<typeof createWard>;
+// [舊代碼備查 2026-12-03] type Ward = ReturnType<typeof createWard>;
+// 改成 export，讓 playerHit.ts 的受擊結算可以共用同一個型別，不必重複定義。
+export type Ward = ReturnType<typeof createWard>;
 
 export function damageWard(ward: Ward, amount: number, now: number) {
   const absorbed = Math.min(ward.energy, amount);

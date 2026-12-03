@@ -1,15 +1,18 @@
 import type Phaser from 'phaser';
 
+// [舊代碼備查 2026-12-03] 舊表沒有 pop 欄位，所有數字出現時都放大 0.18 倍再縮回。
+// 改為依重要性分級：打到弱點與自己扣血時跳得更大，一般命中維持原樣，玩家不用看字也能感覺輕重。
+// pop：出現瞬間額外放大的比例。
 const painter = {
-  boss: { color: '#ffdda2', fontSize: '26px', prefix: '' },
-  core: { color: '#abffdf', fontSize: '33px', prefix: '魂印 ' },
-  veil: { color: '#ffb1cf', fontSize: '22px', prefix: '蓋頭 ' },
-  ward: { color: '#8cefd8', fontSize: '27px', prefix: '護身 −' },
-  player: { color: '#ff8a78', fontSize: '31px', prefix: '氣血 −' },
+  boss: { color: '#ffdda2', fontSize: '26px', prefix: '', pop: 0.18 },
+  core: { color: '#abffdf', fontSize: '33px', prefix: '魂印 ', pop: 0.55 },
+  veil: { color: '#ffb1cf', fontSize: '22px', prefix: '蓋頭 ', pop: 0.25 },
+  ward: { color: '#8cefd8', fontSize: '27px', prefix: '護身 −', pop: 0.18 },
+  player: { color: '#ff8a78', fontSize: '31px', prefix: '氣血 −', pop: 0.45 },
 };
 
 type HitKind = keyof typeof painter;
-type Label = { node: Phaser.GameObjects.Text; at: number; x: number; y: number };
+type Label = { node: Phaser.GameObjects.Text; at: number; x: number; y: number; pop: number };
 type Scenery = { x: number; y: number; at: number; angle: number };
 
 export class HitFeedback {
@@ -24,7 +27,7 @@ export class HitFeedback {
       const node = scene.add.text(0, 0, '', {
         fontFamily: 'Microsoft JhengHei, sans-serif', fontStyle: 'bold', stroke: '#241310', strokeThickness: 4,
       }).setDepth(3).setOrigin(0.5).setVisible(false);
-      this.labels.push({ node, at: -1000, x: 0, y: 0 });
+      this.labels.push({ node, at: -1000, x: 0, y: 0, pop: 0.18 });
     }
   }
 
@@ -48,6 +51,7 @@ export class HitFeedback {
     label.x = Math.max(78, Math.min(1202, x + offset));
     label.y = Math.max(118, y - 21);
     label.at = now;
+    label.pop = style.pop;
     label.node.setText(style.prefix + Number(amount.toFixed(1))).setFontSize(style.fontSize).setColor(style.color);
   }
 
@@ -63,7 +67,8 @@ export class HitFeedback {
       if (age < 1) {
         label.node.setPosition(label.x, label.y - 44 * age)
           .setAlpha(Math.min(1, (1 - age) * 3))
-          .setScale(1 + 0.18 * Math.max(0, 1 - 5 * age));
+          // [舊代碼備查 2026-12-03] .setScale(1 + 0.18 * Math.max(0, 1 - 5 * age));
+          .setScale(1 + label.pop * Math.max(0, 1 - 5 * age));
       }
     }
     const layer = this.particles.clear();

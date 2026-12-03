@@ -1,6 +1,8 @@
+// [舊代碼備查 2026-12-03] maxPlayerHp: 100, capacity: 24, ... reloadMs: 1200,
+// 移除符匣容量與補符時間：依 GB-02、GB-12，普通鎮魂符無限使用，消耗留給之後的元素符。全專案原本也沒有讀取這兩個值。
 export const tuning = {
-  maxBossHp: 2400, maxPlayerHp: 100, capacity: 24,
-  shotInterval: 1000 / 6, reloadMs: 1200, shotDamage: 8,
+  maxBossHp: 2400, maxPlayerHp: 100,
+  shotInterval: 1000 / 6, shotDamage: 8,
   sealHp: 48, coreMs: 6000,
 };
 
