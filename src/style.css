@@ -79,3 +79,17 @@
   padding: .64em .85em;
   font-size: clamp(12px, 1.6vw, 17px);
 }
+/* 直拿手機時，16:9 舞台只剩畫面中間一條約 200px 高的帶子，首頁文案和按鈕塞不進去，
+   超出的部分被舞台的 overflow:hidden 切掉，看起來就像被上下的黑邊蓋住。
+   做法：直向時讓首頁／失敗面板改用 position:fixed 鋪滿整個視窗（fixed 不受父層 overflow 裁切），
+   文案貼齊下方黑邊區，舞台圖仍留在中間可見。勝利 CG 面板（.win-panel）維持原樣，避免 CG 被裁成直幅。 */
+@media (orientation: portrait) {
+  #panel:not(.win-panel) {
+    position: fixed;
+    inset: 0;
+    align-content: end;
+    align-items: end;
+    padding: 0 18px max(28px, env(safe-area-inset-bottom));
+    background: linear-gradient(180deg, transparent 0%, transparent 52%, #090d0dd9 68%, #090d0d 82%);
+  }
+}
