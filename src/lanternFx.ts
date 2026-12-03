@@ -2,7 +2,11 @@
 import type Phaser from 'phaser';
 import { guardStop, type GuardContact } from './guardContact';
 
-export type Orb = { x: number; y: number; born: number; duration: number; fromX: number; fromY: number };
+/**
+ * 魂燈的飛行資料。toX（2026-12-04 新增，EN-02）：落點的 x，不給就是畫面正中央。
+ * 一紅一白同時飛時各偏一邊，才不會在最後疊成一團分不出來。
+ */
+export type Orb = { x: number; y: number; born: number; duration: number; fromX: number; fromY: number; toX?: number };
 export type Burst = { x: number; y: number; at: number };
 
 const gold = 0xffcf7a;
@@ -13,6 +17,11 @@ const gold = 0xffcf7a;
  */
 export function lanternRadius(orb: Orb, now: number) {
   const progress = Math.min(1, (now - orb.born) / orb.duration);
+  return lanternRadiusAt(progress);
+}
+
+/** 依飛行進度（0–1）算魂燈半徑；拆出來讓分裂小燈能接著大燈當下的大小繼續放大。 */
+export function lanternRadiusAt(progress: number) {
   return 15 + progress ** 2 * 39 + progress ** 7 * 74;
 }
 
@@ -20,7 +29,8 @@ export function lanternRadius(orb: Orb, now: number) {
 export function lanternPath(orb: Orb, progress: number, width: number, height: number) {
   const distance = 0.7 * progress + 0.3 * progress ** 3;
   return {
-    x: orb.fromX + (width / 2 - orb.fromX) * distance,
+    // [舊代碼備查 2026-12-04] x: orb.fromX + (width / 2 - orb.fromX) * distance,（落點固定在正中央）
+    x: orb.fromX + ((orb.toX ?? width / 2) - orb.fromX) * distance,
     y: orb.fromY + (height * 0.66 - orb.fromY) * distance ** 1.16,
   };
 }
@@ -94,22 +104,29 @@ export function drawLantern(fx: Phaser.GameObjects.Graphics, sprite: Phaser.Game
     }
   }
   if (!burst) return finished;
+  // 2026-12-04：碎裂畫法拆成 drawLanternBurst，分裂小燈被射落時也共用（縮小版）。
+  if (!drawLanternBurst(fx, burst, timeMs)) finished.burst = true;
+  return finished;
+}
+
+/**
+ * 魂燈被擊落的碎裂：一圈火環往外擴、13 片碎紙往外噴再往下掉，約 390 ms。
+ * @param scale 大小倍率（分裂小燈用 0.6）。@returns 還在播回傳 true，播完回傳 false。
+ */
+export function drawLanternBurst(fx: Phaser.GameObjects.Graphics, burst: Burst, timeMs: number, scale = 1) {
   const progress = (timeMs - burst.at) / 390;
-  if (progress >= 1) {
-    finished.burst = true;
-    return finished;
-  }
+  if (progress < 0 || progress >= 1) return false;
   const life = 1 - progress;
-  fx.lineStyle(2, 0xff9b52, life).strokeCircle(burst.x, burst.y, 12 + progress * 60);
+  fx.lineStyle(2, 0xff9b52, life).strokeCircle(burst.x, burst.y, (12 + progress * 60) * scale);
   for (let i = 0; i < 13; i++) {
     // 2.39996 弧度約等於黃金角（137.5°），碎片方向不會排成整齊的放射狀。
     const angle = i * 2.39996 + progress * 0.25;
-    const travel = (12 + i * 1.8) * (0.4 + progress * 2.7);
+    const travel = (12 + i * 1.8) * (0.4 + progress * 2.7) * scale;
     const x = burst.x + Math.cos(angle) * travel;
     const y = burst.y + Math.sin(angle) * travel + progress ** 2 * 36;
     fx.fillStyle(i % 3 === 0 ? gold : 0xa32d39, life).fillTriangle(x - 4, y - 1, x + 6, y - 4 + progress * 10, x + 2, y + 3);
   }
-  return finished;
+  return true;
 }
 
 /** 蓄力時鈴口的黑霧逆流、倒數外圈與破咒進度刻度。`life` 為剩餘時間比例（1 → 0）。 */

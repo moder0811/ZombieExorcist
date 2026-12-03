@@ -141,6 +141,31 @@ export function paradeCrashFrame(age: number) {
   return { scale: 1 / (1 - paradeCrash.growth * a), alpha: a < paradeCrash.impactAt ? 1 : 1 - (a - paradeCrash.impactAt) / (1 - paradeCrash.impactAt) };
 }
 
+/**
+ * 逐一來襲的排程（實際毫秒，從子彈時間開始算）。2026-12-04 製作者試玩：「打倒兩個，剩下的三個都一口氣飛過了」，
+ * 要求「個別飛過來的要有時間差，這樣才能一一打倒」。
+ * 比喻：像打地鼠一隻一隻冒出來，而不是六隻同時——每個目標各自飛 flightMs，抵達時間每隔 gapMs 一個。
+ * 第 1 個 firstArriveMs 抵達，第 6 個 = 800 + 5 × 340 = 2,500，剛好在子彈時間結束時抵達。
+ */
+export const paradeSchedule = { firstArriveMs: 800, gapMs: 340, flightMs: 800 };
+
+/** 第 i 個目標的抵達時間（子彈時間開始後的實際毫秒）。 */
+export function paradeArrivalMs(i: number) {
+  return paradeSchedule.firstArriveMs + i * paradeSchedule.gapMs;
+}
+
+/**
+ * 第 i 個目標在子彈時間中的飛行進度。
+ * @param counterProgress 子彈時間進度 0–1（paradeStage 的 progress）。
+ * @returns t：0 = 還在邊緣待命、1 = 撞到鏡頭前；life：離抵達還剩幾成飛行時間（給光圈縮小用，待命時大於 1 會被夾成 1）。
+ */
+export function paradeFlight(i: number, counterProgress: number) {
+  const nowMs = counterProgress * paradeTiming.counterRealMs;
+  const arrive = paradeArrivalMs(i);
+  const t = Math.min(1, Math.max(0, (nowMs - (arrive - paradeSchedule.flightMs)) / paradeSchedule.flightMs));
+  return { t, life: Math.min(1, Math.max(0, (arrive - nowMs) / paradeSchedule.flightMs)), arrived: nowMs >= arrive };
+}
+
 export type ParadeKind = 'servant' | 'palanquin';
 /**
  * 六個目標的起點（畫面邊緣）與終點（圍著畫面中央排一圈，彼此不重疊）。1280 × 720 畫面座標。
@@ -169,10 +194,12 @@ export function paradeTargetAt(i: number, stage: ParadeStage, progress: number, 
     const t = Math.min(1, Math.max(0, progress * 1.4 - i * 0.07));
     return { x: from.x + (inner.x - from.x) * t, y: from.y + (inner.y - from.y) * t + sway, size: 46, visible: t > 0 };
   }
-  // 每個目標晚一點出發（i × 4%），抵達時間錯開；z 從 1 線性縮到 paradeNearZ，大小 = 46 / z。
+  // 每個目標依 paradeSchedule 輪流出發；z 從 1 線性縮到 paradeNearZ，大小 = 46 / z。
   // [舊代碼備查 2026-12-04] const z = 1 - 0.7 * t; const pull = (1 - z) / 0.7;（z 只縮到 0.3，最後約 150 px）
   // 製作者試玩：「沒到最接近玩家的視覺中攻擊消失了」。改縮到 0.2（最後約 230 px），貼臉感更強；1/z 讓最後一段放大最快。
-  const t = Math.min(1, Math.max(0, (progress - i * 0.04) / (1 - i * 0.04)));
+  // [舊代碼備查 2026-12-04] const t = Math.min(1, Math.max(0, (progress - i * 0.04) / (1 - i * 0.04)));
+  // 舊版六個同時出發、只錯開 4%，最後幾個幾乎一起抵達。改用 paradeFlight 的逐一排程：沒輪到的在邊緣待命（小、遠）。
+  const { t } = paradeFlight(i, progress);
   const z = 1 - (1 - paradeNearZ) * t;
   const pull = (1 - z) / (1 - paradeNearZ);
   return { x: inner.x + (to.x - inner.x) * pull + sway, y: inner.y + (to.y - inner.y) * pull, size: 46 / z, visible: true };

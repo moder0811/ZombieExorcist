@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   chestZones, createJiggle, createRageMeter, inChest, paradeCounterGameMs, paradeCrashFrame, paradeHitRadius, paradeLayout, paradeLead,
-  paradeNearZ, paradeStage, paradeTargetAt, paradeTiming, rageTuning,
+  paradeArrivalMs, paradeFlight, paradeNearZ, paradeSchedule, paradeStage, paradeTargetAt, paradeTiming, rageTuning,
 } from './rageEasterEgg';
 
 /** 每 185 ms 打一下（火符射速），回傳每下的結果。 */
@@ -133,5 +133,31 @@ describe('百鬼迎親：貼臉與撞鏡頭', () => {
     expect(paradeHitRadius(100, false)).toBe(40);
     expect(paradeHitRadius(100, true)).toBe(50);
     expect(paradeHitRadius(20, false)).toBe(26);
+  });
+});
+
+// 2026-12-04 新增：製作者反映「打倒兩個，剩下的三個都一口氣飛過了」，改成逐一來襲。
+describe('百鬼迎親：逐一來襲', () => {
+  it('抵達時間依序、間隔 340 ms，最後一個剛好在子彈時間結束時抵達', () => {
+    const arrivals = paradeLayout.map((_, i) => paradeArrivalMs(i));
+    for (let i = 1; i < arrivals.length; i++) expect(arrivals[i] - arrivals[i - 1]).toBe(paradeSchedule.gapMs);
+    expect(arrivals[arrivals.length - 1]).toBe(paradeTiming.counterRealMs);
+  });
+
+  it('任何時刻最多只有一個目標處在「最後 340 ms 衝刺」', () => {
+    for (let ms = 0; ms <= paradeTiming.counterRealMs; ms += 10) {
+      const rushing = paradeLayout.filter((_, i) => {
+        const left = paradeArrivalMs(i) - ms;
+        return left > 0 && left <= paradeSchedule.gapMs;
+      });
+      expect(rushing.length, `第 ${ms} ms`).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('還沒輪到的目標在邊緣待命：大小維持 46 px、光圈滿格', () => {
+    const p = paradeTargetAt(5, 'counter', 0.2, 0);
+    expect(p.size).toBeCloseTo(46);
+    expect(paradeFlight(5, 0.2)).toMatchObject({ t: 0, life: 1, arrived: false });
+    expect(paradeFlight(0, 800 / paradeTiming.counterRealMs).arrived).toBe(true);
   });
 });

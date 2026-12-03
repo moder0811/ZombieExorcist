@@ -16,7 +16,7 @@ import {
 } from './bellStrike';
 import { LiveBrideRig, liveCastActive, liveBellAnchor } from './liveBrideRig';
 import {
-  createJiggle, createRageMeter, fanService, inChest, paradeCrash, paradeCrashFrame, paradeHitRadius, paradeLayout, paradeStage,
+  createJiggle, createRageMeter, fanService, inChest, paradeCrash, paradeCrashFrame, paradeFlight, paradeHitRadius, paradeLayout, paradeStage,
   paradeTargetAt, paradeTiming,
 } from './rageEasterEgg';
 import { createWard, isBroken, stepWard } from './ward';
@@ -38,7 +38,8 @@ import { resolvePlayerHit, whiteLanternBackfire } from './playerHit';
 import { PlayerInput } from './playerInput';
 import { refreshHud, settlementText, showFightHud, showPanelText, ui } from './hud';
 import { countInterrupt, freshStats } from './settlement';
-import { drawChargeRing, drawLantern, lanternPath, lanternRadius, type Burst, type Orb } from './lanternFx';
+import { drawChargeRing, drawLantern, drawLanternBurst, lanternPath, lanternRadius, type Burst, type Orb } from './lanternFx';
+import { lanternTuning, rollVolley, shardLocal, shardPath, shardRadius, splitLantern, type Shard } from './lanternVolley';
 import { Sfx } from './sfx';
 import {
   drawElementalBursts,
@@ -196,7 +197,12 @@ class NightWatch extends Phaser.Scene {
   /** 射落演出：哪一個、在哪、多大、何時（實際毫秒，不受子彈時間放慢）。 */
   private paradeBursts: { i: number; x: number; y: number; size: number; at: number }[] = [];
   /** 漏網目標撞向鏡頭的演出；damage 在撞到那一刻才扣（applied 防止重複扣）。 */
-  private paradeCrashing?: { at: number; items: { i: number; x: number; y: number; size: number }[]; applied: boolean };
+  // [舊代碼備查 2026-12-04] private paradeCrashing?: { at; items[]; applied }——舊版子彈時間結束才一起撞。改成逐一抵達、各撞各的。
+  private paradeCrashes: { i: number; x: number; y: number; size: number; at: number; applied: boolean }[] = [];
+  /** 哪些是被射落的（paradeDown 只表示「已離場」，撞上來的也算離場）。 */
+  private paradeShot: boolean[] = [];
+  /** 這次百鬼迎親已經撞上幾個（提示文字與「受擊只算一次」用）。 */
+  private paradeMissed = 0;
   // [舊代碼備查 2026-12-03] private ribbonExit?: { x: number; y: number; at: number };
   // 換掉原因：舊版生效後紅綢會再飛 180 ms 出畫面；新版改成擊破碎片（ribbonShatter）或重傷紅閃（ribbonFailAt）。
   private ribbonShatter?: RibbonShatter;
@@ -225,6 +231,17 @@ class NightWatch extends Phaser.Scene {
   private isWhiteLantern = false;
   private lanternToggle = 0;
   private secondOrb?: Orb;
+  /** EN-02：一紅一白時的白燈（紅燈仍是 orb）。射中會反咒、不消失；擋住額外回咒力。 */
+  private whiteOrb?: Orb;
+  private whiteSprite!: Phaser.GameObjects.Image;
+  private whiteArrival?: Burst;
+  private whitePunished = false;
+  /** 最近一次被擋的是哪一種燈：格擋彈開動畫要畫在對的那張圖上（小燈不畫彈開，只有劍上的火花）。 */
+  private lastContactKind: 'red' | 'white' | 'shard' = 'red';
+  /** EN-02：射中大紅燈裂出的小燈（最多兩盞）、它們的圖層與被射落的碎裂演出。 */
+  private shards: Shard[] = [];
+  private shardSprites: Phaser.GameObjects.Image[] = [];
+  private shardBursts: Burst[] = [];
   private butterflies: PaperButterfly[] = [];
   private butterflyCooldown = 6000;
   private windMarkedUntil = -10000;
@@ -292,6 +309,8 @@ class NightWatch extends Phaser.Scene {
     if (this.textures.exists('bride-rage')) this.rageSprite = this.add.image(650, 600, 'bride-rage').setOrigin(0.5, 1).setVisible(false);
     this.fx = this.add.graphics();
     this.lanternSprite = this.add.image(0, 0, 'lantern').setOrigin(0.5, 0.43).setVisible(false);
+    this.whiteSprite = this.add.image(0, 0, this.textures.exists('lantern-white') ? 'lantern-white' : 'lantern').setOrigin(0.5, 0.5).setVisible(false);
+    this.shardSprites = [0, 1].map(() => this.add.image(0, 0, 'lantern').setOrigin(0.5, 0.43).setVisible(false));
     this.soulCore = this.add.image(0, 0, 'soul-core').setVisible(false);
     // 百鬼迎親的六個目標，畫在新娘前面、準心後面。
     this.paradeSprites = paradeLayout.map((t) => this.add.image(0, 0, t.kind === 'servant' ? 'paper-servant' : 'paper-palanquin').setVisible(false));
@@ -473,6 +492,10 @@ class NightWatch extends Phaser.Scene {
     this.isWhiteLantern = false;
     this.lanternToggle = 0;
     this.secondOrb = undefined;
+    this.whiteOrb = this.whiteArrival = undefined;
+    this.whitePunished = false;
+    this.shards = [];
+    this.shardBursts = [];
     this.butterflies = [];
     this.butterflyCooldown = 6000;
     this.windMarkedUntil = -10000;
@@ -523,7 +546,9 @@ class NightWatch extends Phaser.Scene {
     this.rageSprite?.setVisible(false);
     this.paradeSprites.forEach((s) => s.setVisible(false));
     this.paradeBursts = [];
-    this.paradeCrashing = undefined;
+    this.paradeCrashes = [];
+    this.paradeShot = [];
+    this.paradeMissed = 0;
     this.soulHitAt = -10000;
     this.lanternBurst = this.lanternArrival = undefined;
     this.cameras.main.resetFX();
@@ -559,6 +584,8 @@ class NightWatch extends Phaser.Scene {
     this.sword.setVisible(false);
     this.throwHand.setVisible(false);
     this.lanternSprite.setVisible(false);
+    this.whiteSprite.setVisible(false);
+    this.shardSprites.forEach((s) => s.setVisible(false));
     this.soulCore.setVisible(false);
     this.accent.setVisible(false);
     showPanelText(title, description, action, mode === 'win');
@@ -749,14 +776,22 @@ class NightWatch extends Phaser.Scene {
     const now = this.paradeNow();
     const top = this.paradeFx.clear();
     const touch = document.body.classList.contains('screen-controls');
-    const crash = this.paradeCrashing;
-    const crashAge = crash ? (this.realMs - crash.at) / paradeCrash.durationMs : 1;
-    // 撞到那一刻才扣血（放在繪圖裡是因為演出時間用實際毫秒，和這裡的判斷同一個時鐘）。
-    if (crash && !crash.applied && crashAge >= paradeCrash.impactAt) {
-      crash.applied = true;
-      this.paradeImpact(crash.items.length);
+    // 輪到抵達的目標若還沒被射落，就撞過來（逐一，間隔見 paradeSchedule）。
+    if (now?.stage === 'counter') {
+      paradeLayout.forEach((_, i) => {
+        if (!this.paradeDown[i] && paradeFlight(i, now.progress).arrived) this.paradeCrashIn(i);
+      });
+      // 全部離場（射落或撞完）就提早收招，不空等慢動作。
+      if (this.paradeDown.every(Boolean)) this.script.moveAt = this.timeMs;
     }
-    if (crash && crashAge >= 1) this.paradeCrashing = undefined;
+    // 撞到那一刻才扣血（放在繪圖裡是因為演出時間用實際毫秒，和這裡的判斷同一個時鐘）。
+    for (const c of this.paradeCrashes) {
+      if (!c.applied && (this.realMs - c.at) / paradeCrash.durationMs >= paradeCrash.impactAt) {
+        c.applied = true;
+        this.paradeImpact();
+      }
+    }
+    this.paradeCrashes = this.paradeCrashes.filter((c) => this.realMs - c.at < paradeCrash.durationMs);
     this.paradeBursts = this.paradeBursts.filter((b) => this.realMs - b.at < 520);
     this.paradeSprites.forEach((sprite, i) => {
       const ratio = sprite.width / sprite.height;
@@ -766,7 +801,8 @@ class NightWatch extends Phaser.Scene {
           .setRotation(Math.sin(this.timeMs / 240 + i) * 0.08);
         // 子彈時間的光圈：沿用紅袖弱點圈，外圈隨剩餘時間縮小、青綠轉紅；內圈就是命中範圍。
         if (now?.stage === 'counter') {
-          drawWeakPoint(top, t, now.realLeftMs / paradeTiming.counterRealMs, 0, 1, paradeHitRadius(t.size, touch), this.realMs);
+          // [舊代碼備查 2026-12-04] 外圈用整招剩餘時間 now.realLeftMs / counterRealMs，六個圈一起縮。改成各自離抵達還剩多少。
+          drawWeakPoint(top, t, paradeFlight(i, now.progress).life, 0, 1, paradeHitRadius(t.size, touch), this.realMs);
         }
         return;
       }
@@ -780,7 +816,8 @@ class NightWatch extends Phaser.Scene {
         return;
       }
       // 漏網：往畫面中央撞過來，越後面放大越快，撞到後淡出。
-      const item = crash?.items.find((c) => c.i === i);
+      const item = this.paradeCrashes.find((c) => c.i === i);
+      const crashAge = item ? (this.realMs - item.at) / paradeCrash.durationMs : 1;
       if (item && crashAge < 1) {
         const f = paradeCrashFrame(crashAge);
         const pull = Math.min(1, crashAge * 1.2);
@@ -798,7 +835,7 @@ class NightWatch extends Phaser.Scene {
     if (now.stage !== 'counter') { this.hideRibbonCountdown(); return; }
     const left = now.realLeftMs / 1000;
     const beat = 1 - (left % 1);
-    const down = this.paradeDown.filter(Boolean).length;
+    const down = this.paradeShot.filter(Boolean).length;
     this.ribbonCountdown.setVisible(true).setText(left.toFixed(1))
       .setScale(1 + Math.max(0, 0.25 - beat) * 1.2)
       .setColor(left < 0.7 ? '#ff8a8a' : '#ffe9b0');
@@ -863,10 +900,9 @@ class NightWatch extends Phaser.Scene {
       if (this.timeMs < this.script.moveAt && inEllipse(x, y, bell.x, bell.y, 40, 40)) return 'bell';
       return this.hitsBride(x, y) ? 'blocked' : 'none';
     }
-    if (this.orb) {
-      const radius = lanternRadius(this.orb, this.timeMs);
-      if (inEllipse(x, y, this.orb.x, this.orb.y, Math.max(21, radius), Math.max(23, radius * 1.12))) return 'lantern';
-    }
+    // [舊代碼備查 2026-12-04] 只判 this.orb 一盞：if (this.orb) { radius = lanternRadius(...); if (inEllipse(...)) return 'lantern'; }
+    // EN-02 後場上可能同時有紅燈、白燈、兩盞小燈，統一交給 lanternHitAt。
+    if (this.lanternHitAt(x, y)) return 'lantern';
     if (this.boss.seal > 0 && inEllipse(x, y, this.seal.x, this.seal.y, 25, 36)) return 'veil';
     if (this.boss.seal === 0 && inEllipse(x, y, this.core.x, this.core.y, 35, 32)) return 'core';
     return this.hitsBride(x, y) ? 'body' : 'none';
@@ -1016,13 +1052,13 @@ class NightWatch extends Phaser.Scene {
       this.spark(x, y, 0x736187);
       this.showAccent('無效');
       this.sfx.play('blocked');
-    } else if (target === 'lantern' && this.orb) {
-      if (this.isWhiteLantern) {
-        // [舊代碼備查 2026-12-03] 舊版射中白燈：lanternBurst + orb = undefined + isWhiteLantern = false（燈直接消失），
-        //   playerHp − 8 但不算受擊。等於花 8 血就能把燈清掉，「勿射」沒有真正的代價。
-        // ME-02 第 4 題：燈不消失、照樣飛來；一顆燈只罰一次（避免按住連射被連扣），並算受擊。
-        if (!this.whiteLanternPunished) {
-          this.whiteLanternPunished = true;
+    } else if (target === 'lantern') {
+      // [舊代碼備查 2026-12-04] 舊版只有一盞燈：if (this.isWhiteLantern) { 反咒 } else { 碎裂、orb = undefined、咒力 +8 }。
+      // EN-02：先找出打中的是哪一盞，白燈反咒、紅燈分裂、小燈碎裂。
+      const which = this.lanternHitAt(x, y);
+      if (which?.kind === 'white') {
+        if (!this.whitePunished) {
+          this.whitePunished = true;
           const backfire = whiteLanternBackfire(this.playerHp);
           this.loseHp(backfire.taken);
           if (backfire.counted) this.stats.hits++;
@@ -1032,13 +1068,46 @@ class NightWatch extends Phaser.Scene {
           this.shake('hurt');
         }
         this.spark(x, y, 0xe0f2fe, 260);
-      } else {
+      } else if (which?.kind === 'red' && this.orb) {
+        // 射中大紅燈：碎裂演出照舊、咒力 +8 當下就給（射中就有回報），同時裂出兩盞小燈往左右散開。
+        const progress = Math.min(1, (this.timeMs - this.orb.born) / this.orb.duration);
         this.lanternBurst = { x: this.orb.x, y: this.orb.y, at: this.timeMs };
+        this.shards = splitLantern(this.orb, progress, this.boss.phase, this.timeMs, W);
         this.orb = undefined;
         this.spirit = Math.min(100, this.spirit + 8);
         this.spark(x, y, spec.color, 235);
+        this.showAccent('燈裂了！');
         this.sfx.play('lanternBreak');
+      } else if (which?.kind === 'shard') {
+        const shard = this.shards[which.index];
+        this.shardBursts.push({ x: shard.orb.x, y: shard.orb.y, at: this.timeMs });
+        this.shards.splice(which.index, 1);
+        this.spark(x, y, spec.color, 180);
+        this.sfx.play('lanternBreak', 1.35);
       }
+      // [舊代碼備查 2026-12-04] 舊版單燈的完整處理（白燈反咒的寫法已搬到上面的 which.kind === 'white'）：
+      // if (this.isWhiteLantern) {
+      // // [舊代碼備查 2026-12-03] 舊版射中白燈：lanternBurst + orb = undefined + isWhiteLantern = false（燈直接消失），
+      // //   playerHp − 8 但不算受擊。等於花 8 血就能把燈清掉，「勿射」沒有真正的代價。
+      // // ME-02 第 4 題：燈不消失、照樣飛來；一顆燈只罰一次（避免按住連射被連扣），並算受擊。
+      // if (!this.whiteLanternPunished) {
+      // this.whiteLanternPunished = true;
+      // const backfire = whiteLanternBackfire(this.playerHp);
+      // this.loseHp(backfire.taken);
+      // if (backfire.counted) this.stats.hits++;
+      // this.feedback.number(x, y, backfire.taken, 'player', this.timeMs);
+      // this.showAccent('白燈反咒！');
+      // this.sfx.play('hurt');
+      // this.shake('hurt');
+      // }
+      // this.spark(x, y, 0xe0f2fe, 260);
+      // } else {
+      // this.lanternBurst = { x: this.orb.x, y: this.orb.y, at: this.timeMs };
+      // this.orb = undefined;
+      // this.spirit = Math.min(100, this.spirit + 8);
+      // this.spark(x, y, spec.color, 235);
+      // this.sfx.play('lanternBreak');
+      // }
     } else if (target === 'parade') {
       // 射落最近的一個（同一點可能疊到兩個時只打掉一個）。
       let best = -1;
@@ -1053,11 +1122,12 @@ class NightWatch extends Phaser.Scene {
         const hit = this.paradeTarget(best)!;
         this.paradeBursts.push({ i: best, x: hit.x, y: hit.y, size: hit.size, at: this.realMs });
         this.paradeDown[best] = true;
+        this.paradeShot[best] = true;
         this.spark(x, y, 0xffb36b, 260);
         this.sfx.play('lanternBreak');
         const left = this.paradeDown.filter((d) => !d).length;
         if (left === 0) {
-          this.spawnComicSfx(640, 300, '百鬼退散!!', '#82f9d1', -6, 46);
+          if (this.paradeShot.every(Boolean)) this.spawnComicSfx(640, 300, '百鬼退散!!', '#82f9d1', -6, 46);
           this.hitStop(hitStopMs.interrupt);
           // 全部射落就提早收招：把生效時間拉到現在，下一幀 resolveParade 結算（0 個漏網＝不扣血），不讓玩家空等慢動作跑完。
           this.script.moveAt = this.timeMs;
@@ -1156,30 +1226,31 @@ class NightWatch extends Phaser.Scene {
    * 暫定不能格擋（是否經過護身符移交 ME-04），所以不走 damage()，直接扣氣血並播受擊演出。
    */
   private resolveParade() {
-    // 子彈時間結束那一刻，漏網的目標正在 progress = 1 的位置；記下來讓它們繼續撞向鏡頭。
-    const missed = paradeLayout.map((_, i) => i).filter((i) => !this.paradeDown[i]);
-    this.paradeDown = paradeLayout.map(() => true);
+    // 正常情況每個目標都已在自己的抵達時間撞上或被射落；這裡只是保險：還留在場上的照樣撞過來。
+    paradeLayout.forEach((_, i) => { if (!this.paradeDown[i]) this.paradeCrashIn(i); });
     this.rageFadeAt = this.timeMs;
     this.hideRibbonCountdown();
-    if (missed.length === 0) return;
-    // [舊代碼備查 2026-12-04] 舊版在這裡立刻扣血、紅閃、震動，目標同時消失——製作者：「沒到最接近玩家的視覺中攻擊消失了」。
-    // 改成先播撞鏡頭演出，撞到那一刻（paradeCrash.impactAt）才呼叫 paradeImpact 扣血。
-    this.paradeCrashing = {
-      at: this.realMs, applied: false,
-      items: missed.map((i) => ({ i, ...paradeTargetAt(i, 'counter', 1, this.timeMs) })),
-    };
   }
 
-  /** 漏網目標撞到鏡頭：每個扣 paradeTiming.missDamage，紅閃＋震動。 */
-  private paradeImpact(misses: number) {
-    const amount = misses * paradeTiming.missDamage;
-    this.stats.hits++;
+  /**
+   * 第 i 個目標抵達鏡頭前：離場並開始撞鏡頭演出，撞到那一刻（paradeCrash.impactAt）才由 drawParade 呼叫 paradeImpact 扣血。
+   * [舊代碼備查 2026-12-04] 舊版在 resolveParade 一次扣「漏網數 × 8」，所有漏網目標一起撞。改成逐一抵達、逐一扣。
+   */
+  private paradeCrashIn(i: number) {
+    this.paradeDown[i] = true;
+    this.paradeCrashes.push({ i, ...paradeTargetAt(i, 'counter', 1, this.timeMs), at: this.realMs, applied: false });
+  }
+
+  /** 一個漏網目標撞到鏡頭：扣 paradeTiming.missDamage，紅閃＋震動。受擊次數整招只算一次。 */
+  private paradeImpact() {
+    this.paradeMissed++;
+    const amount = paradeTiming.missDamage;
+    if (this.paradeMissed === 1) this.stats.hits++;
     this.loseHp(amount);
     this.feedback.number(W * 0.34, H * 0.78, amount, 'player', this.timeMs);
     this.ribbonFailAt = this.timeMs;
-    this.showAccent(misses >= 4 ? '迎親隊撞上了！' : '漏了 ' + misses + ' 個！');
-    this.shake(misses >= 3 ? 'heavy' : 'hurt');
-    if (misses >= 3) this.hitStop(hitStopMs.heavyHit);
+    this.showAccent(this.paradeMissed >= 4 ? '迎親隊撞上了！' : '漏了 ' + this.paradeMissed + ' 個！');
+    this.shake(this.paradeMissed >= 3 ? 'heavy' : 'hurt');
     this.sfx.play('hurt');
   }
 
@@ -1208,6 +1279,50 @@ class NightWatch extends Phaser.Scene {
     rage.setVisible(true).setPosition(x, y).setRotation(rotation).setDisplaySize(327.68, 491.52).setAlpha(t);
     const fade = Math.max(0, 2 * t - 1);
     this.bossSprite.setAlpha(1 - fade * fade);
+  }
+
+  /** 場上還有任何燈（大紅燈、白燈、小燈）在飛嗎？有的話 Boss 不出下一招，避免疊招。 */
+  private lanternBusy() {
+    return !!this.orb || !!this.whiteOrb || this.shards.length > 0;
+  }
+
+  /**
+   * 準心下是哪一盞燈。小燈最小、最急，優先判；紅白重疊時算紅燈（對玩家有利，不會因為疊到就誤射白燈）。
+   * 判定範圍沿用舊版：橢圓、半徑至少 21 × 23 px。
+   */
+  private lanternHitAt(x: number, y: number):
+    { kind: 'red' } | { kind: 'white' } | { kind: 'shard'; index: number } | undefined {
+    const hits = (o: Orb, r: number) => inEllipse(x, y, o.x, o.y, Math.max(21, r), Math.max(23, r * 1.12));
+    for (let i = this.shards.length - 1; i >= 0; i--) {
+      if (hits(this.shards[i].orb, shardRadius(this.shards[i], this.timeMs))) return { kind: 'shard', index: i };
+    }
+    if (this.orb && hits(this.orb, lanternRadius(this.orb, this.timeMs))) return { kind: 'red' };
+    if (this.whiteOrb && hits(this.whiteOrb, lanternRadius(this.whiteOrb, this.timeMs))) return { kind: 'white' };
+    return undefined;
+  }
+
+  /** 畫 EN-02 的白燈與分裂小燈（大紅燈仍由 drawLantern 畫）。 */
+  private drawLanternVolley(fx: Phaser.GameObjects.Graphics) {
+    const done = drawLantern(fx, this.whiteSprite, {
+      orb: this.whiteOrb, arrival: this.whiteArrival, white: true,
+      contact: this.lastContactKind === 'white' ? this.guardContact : undefined,
+      timeMs: this.timeMs, realMs: this.realMs, width: W, height: H,
+    });
+    if (done.arrival) this.whiteArrival = undefined;
+    // 白燈外加一圈冷白描邊（沿用舊版白燈的提示圈），遠看也分得出紅白。
+    if (this.whiteOrb) {
+      const r = lanternRadius(this.whiteOrb, this.timeMs);
+      fx.lineStyle(3, 0xe0f2fe, 0.9).strokeCircle(this.whiteOrb.x, this.whiteOrb.y, r * 1.15);
+    }
+    this.shardSprites.forEach((sprite, i) => {
+      const shard = this.shards[i];
+      if (!shard) { sprite.setVisible(false); return; }
+      const r = shardRadius(shard, this.timeMs);
+      fx.fillStyle(0xb5353a, 0.18).fillCircle(shard.orb.x, shard.orb.y, r * 1.5);
+      sprite.setVisible(true).setAlpha(1).setPosition(shard.orb.x, shard.orb.y).setDisplaySize(r * 3, r * 3)
+        .setRotation(Math.sin(this.timeMs / 90 + i * 2) * 0.2);
+    });
+    this.shardBursts = this.shardBursts.filter((b) => drawLanternBurst(fx, b, this.timeMs, lanternTuning.shardScale));
   }
 
   private sealBroken() {
@@ -1363,7 +1478,8 @@ class NightWatch extends Phaser.Scene {
    * 結果有四種：精準格擋（全擋、回護身符）、一般格擋（付護身符）、擋不住破防、沒擋或破防中被打。
    * 紅袖過渡規則：精準視同一般（perfectAsNormal），沒有精準加成也沒有回補（docs/23 確認事項 1）。
    */
-  private damage(amount: number, source: GuardSource) {
+  /** 結算一次 Boss 攻擊（格擋、護身符、扣血、演出）。回傳是否擋住（2026-12-04 新增回傳值，白燈的格擋獎勵要用）。 */
+  private damage(amount: number, source: GuardSource): boolean {
     const rawGuard = guardQuality(this.controls.warding, this.realMs - this.controls.guardPressedAt);
     const brokenBefore = isBroken(this.ward, this.timeMs);
     const hit = resolvePlayerHit(amount, rawGuard, this.ward, this.playerHp, this.timeMs, { perfectAsNormal: source === 'ribbon' });
@@ -1394,7 +1510,7 @@ class NightWatch extends Phaser.Scene {
     // 改由 resolvePlayerHit 決定是否計數，規則集中在 playerHit.ts 並有單元測試。
     // [舊代碼備查 2026-12-03] if (guard === 'perfect') return;
     // 紅袖的精準現在照一般格擋付護身符，所以改用「這一擊什麼都沒付、也沒受傷」判斷精準全擋。
-    if (blocked && hit.absorbed === 0 && hit.taken === 0) return;
+    if (blocked && hit.absorbed === 0 && hit.taken === 0) return true;
     if (hit.counted) this.stats.hits++;
     this.loseHp(hit.taken);
     if (hit.absorbed) this.feedback.number(W * 0.42, H * 0.74, hit.absorbed, 'ward', this.timeMs);
@@ -1421,6 +1537,7 @@ class NightWatch extends Phaser.Scene {
     // [舊代碼備查 2026-12-03] this.sfx.play(this.ward.energy > 0 ? 'hurtWard' : 'hurt');
     // 舊版依「護身符還有沒有」選音效；現在沒格擋不經過護身符，改依這一擊有沒有傷到氣血。
     this.sfx.play(hit.counted ? 'hurt' : 'hurtWard');
+    return blocked;
   }
 
   /**
@@ -1432,9 +1549,11 @@ class NightWatch extends Phaser.Scene {
   private attack() {
     const phase = this.boss.phase;
     // 惹怒已觸發：等到空檔、場上沒有紅魂燈時插隊出百鬼迎親，不等出招間隔。
-    if (this.rageQueued && !this.orb && interjectMove(this.script, 'rage', phase, this.timeMs)) {
+    if (this.rageQueued && !this.lanternBusy() && interjectMove(this.script, 'rage', phase, this.timeMs)) {
       this.rageQueued = false;
       this.paradeDown = paradeLayout.map(() => false);
+      this.paradeShot = paradeLayout.map(() => false);
+      this.paradeMissed = 0;
       // 不走 speak()：speak 會播既有的語音檔，台詞對不上。這裡只顯示文字泡泡。
       this.tauntDuration = 1700;
       this.taunt.setText('無禮之徒！\n迎親隊——起轎！');
@@ -1443,7 +1562,8 @@ class NightWatch extends Phaser.Scene {
       this.shake('unveil');
       this.sfx.play('phaseTurn');
     }
-    const started = beginNextMove(this.script, phase, this.timeMs, !!this.orb);
+    // [舊代碼備查 2026-12-04] beginNextMove(..., !!this.orb)：只看大燈。小燈和白燈還在飛時也要等，不然會跟下一招疊在一起。
+    const started = beginNextMove(this.script, phase, this.timeMs, this.lanternBusy());
     if (started === 'lantern') this.lanternReleaseAt = this.script.moveAt;
     if (started === 'charge') {
       this.lanternReleaseAt = this.timeMs + 720;
@@ -1487,14 +1607,23 @@ class NightWatch extends Phaser.Scene {
       const { x, y } = this.bellPoint(0);
       this.triggerBrideMotion(0.66);
       this.lanternToggle++;
-      this.isWhiteLantern = phase === 2 && this.lanternToggle % 2 === 0;
+      // [舊代碼備查 2026-12-04] this.isWhiteLantern = phase === 2 && this.lanternToggle % 2 === 0;
+      // 舊版二階紅白輪流、白燈單獨出現。EN-02 改成：每盞紅燈射中都會分裂；二階 35% 機率一紅一白同時飛，白燈不再單獨出現。
+      this.isWhiteLantern = false;
       this.whiteLanternPunished = false;
-      this.showAccent(this.isWhiteLantern ? '白魂燈・勿射!' : '叮鈴——');
-      if (this.isWhiteLantern && !this.hintWhiteShown) {
+      const volley = rollVolley(phase);
+      this.showAccent(volley === 'pair' ? '一紅一白・白燈勿射!' : '叮鈴——');
+      if (volley === 'pair' && !this.hintWhiteShown) {
         this.hintWhiteShown = true;
         this.spawnComicSfx(x, y - 48, '白燈勿射・橫劍格擋!', '#e0f2fe', -5, 24);
       }
-      this.orb = { x, y, fromX: x, fromY: y, born: this.timeMs, duration: scriptTiming.lanternFlightMs[phase] };
+      // 一紅一白時各偏一邊落下（紅左白右），最後衝到臉上時不會疊成一團；白燈晚 160 ms 到，兩盞不同時撞。
+      this.orb = { x, y, fromX: x, fromY: y, born: this.timeMs, duration: scriptTiming.lanternFlightMs[phase],
+        toX: volley === 'pair' ? W / 2 - 110 : undefined };
+      this.whitePunished = false;
+      this.whiteOrb = volley === 'pair'
+        ? { x: x + 90, y: y - 10, fromX: x + 90, fromY: y - 10, born: this.timeMs, duration: scriptTiming.lanternFlightMs[phase] + 160, toX: W / 2 + 120 }
+        : undefined;
       if (phase === 2 && this.boss.hp <= tuning.maxBossHp * 0.25) {
         this.secondOrb = { x: x + 70, y: y - 16, fromX: x + 70, fromY: y - 16, born: this.timeMs, duration: scriptTiming.lanternFlightMs[phase] + 180 };
       }
@@ -1521,7 +1650,38 @@ class NightWatch extends Phaser.Scene {
         this.orb = undefined;
         this.isWhiteLantern = false;
         if (!this.controls.warding) this.lanternArrival = { x: orb.x, y: orb.y, at: this.timeMs };
+        this.lastContactKind = 'red';
         this.damage(moveTable.lantern.damage, 'lantern');
+      }
+    }
+    // EN-02 白燈：和紅燈一樣飛過來打 12；擋住了（含精準）額外回咒力 lanternTuning.whiteGuardSpirit。
+    const white = this.whiteOrb;
+    if (white) {
+      const t = Math.min(1, (this.timeMs - white.born) / white.duration);
+      const path = lanternPath(white, t, W, H);
+      white.x = path.x;
+      white.y = path.y;
+      if (t === 1) {
+        this.whiteOrb = undefined;
+        if (!this.controls.warding) this.whiteArrival = { x: white.x, y: white.y, at: this.timeMs };
+        this.lastContactKind = 'white';
+        if (this.damage(moveTable.lantern.damage, 'lantern')) {
+          this.spirit = Math.min(100, this.spirit + lanternTuning.whiteGuardSpirit);
+          this.spawnComicSfx(white.x, white.y - 70, '擋下白燈・咒力+' + lanternTuning.whiteGuardSpirit, '#e0f2fe', 5, 24);
+        }
+      }
+    }
+    // EN-02 分裂小燈：各自沿弧線撲過來，撞到扣 lanternTuning.shardDamage，可以格擋。
+    for (let i = this.shards.length - 1; i >= 0; i--) {
+      const shard = this.shards[i];
+      const local = shardLocal(shard, this.timeMs);
+      const p = shardPath(shard, local, H);
+      shard.orb.x = p.x;
+      shard.orb.y = p.y;
+      if (local === 1) {
+        this.shards.splice(i, 1);
+        this.lastContactKind = 'shard';
+        this.damage(lanternTuning.shardDamage, 'lantern');
       }
     }
     if (this.secondOrb) {
@@ -1671,6 +1831,8 @@ class NightWatch extends Phaser.Scene {
       this.boss.phase = 2;
       this.orb = undefined;
       this.secondOrb = undefined;
+      this.whiteOrb = undefined;
+      this.shards = [];
       this.isWhiteLantern = false;
       this.interrupt = undefined;
       startTurn(this.script, this.timeMs);
@@ -1845,13 +2007,16 @@ class NightWatch extends Phaser.Scene {
       fx.fillTriangle(bf.x, bf.y, bf.x + 14 * flap, bf.y - 10, bf.x + 10 * flap, bf.y + 9);
       fx.lineStyle(1.5, teal, 0.7).strokeCircle(bf.x, bf.y, 18);
     }
+    // [舊代碼備查 2026-12-04] contact: this.guardContact（不分哪盞燈）。EN-02 後只把彈開動畫交給最近被擋的那一盞。
     const finished = drawLantern(fx, this.lanternSprite, {
-      orb: this.orb, arrival: this.lanternArrival, burst: this.lanternBurst, contact: this.guardContact,
+      orb: this.orb, arrival: this.lanternArrival, burst: this.lanternBurst,
+      contact: this.lastContactKind === 'red' ? this.guardContact : undefined,
       white: this.isWhiteLantern,
       timeMs: this.timeMs, realMs: this.realMs, width: W, height: H,
     });
     if (finished.arrival) this.lanternArrival = undefined;
     if (finished.burst) this.lanternBurst = undefined;
+    this.drawLanternVolley(fx);
     if (this.guardContact) {
       if (this.realMs - this.guardContact.at >= guardEffectMs) this.guardContact = undefined;
       else drawGuardContact(fx, this.guardContact, this.realMs);
