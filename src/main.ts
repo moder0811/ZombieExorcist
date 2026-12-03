@@ -22,9 +22,35 @@ import { PlayerInput } from './playerInput';
 import { refreshHud, settlementText, showFightHud, showPanelText, ui, type BattleStats } from './hud';
 import { drawChargeRing, drawLantern, lanternPath, lanternRadius, type Burst, type Orb } from './lanternFx';
 import { Sfx } from './sfx';
+import {
+  drawElementalBursts,
+  drawFlyingTalismans,
+  TALISMAN_SPECS,
+  type ElementalBurst,
+  type FlyingTalisman,
+  type TalismanElement,
+} from './talismanFx';
+import {
+  advanceGestureAt,
+  createIdleGestureState,
+  drawBulletTimeGesture,
+  drawUltimateExplosion,
+  startBulletTimeGesture,
+  ULTIMATE_REGISTRY,
+  type UltimateExplosionFx,
+  type UltimateId,
+} from './ultimates';
 import './style.css';
 
 type Mode = 'title' | 'fight' | 'pause' | 'win' | 'loss';
+
+interface PaperButterfly {
+  x: number;
+  y: number;
+  baseY: number;
+  vx: number;
+  phase: number;
+}
 
 const W = 1280;
 const H = 720;
@@ -59,6 +85,7 @@ const freshStats = (): BattleStats => ({ timeMs: 0, interrupts: 0, hits: 0, guar
 class NightWatch extends Phaser.Scene {
   private liveRigs: LiveBrideRig[] = [];
   private bossSprite!: Phaser.GameObjects.Image;
+  private lightGfx!: Phaser.GameObjects.Graphics;
   private fx!: Phaser.GameObjects.Graphics;
   private feedback!: HitFeedback;
   private accent!: Phaser.GameObjects.Text;
@@ -113,6 +140,24 @@ class NightWatch extends Phaser.Scene {
   private impact?: { x: number; y: number; until: number; color: number };
   private music = new BattleMusic();
   private sfx = new Sfx();
+  private spirit = 40;
+  private activeElement: 'fire' | 'thunder' | 'wind' = 'fire';
+  private selectedUltId: UltimateId = 'five_elements_star';
+  private gesture = createIdleGestureState();
+  private gestureLabels: Phaser.GameObjects.Text[] = [];
+  private flyingTalismans: FlyingTalisman[] = [];
+  private elementalBursts: ElementalBurst[] = [];
+  private ultExplosion?: UltimateExplosionFx;
+  private isWhiteLantern = false;
+  private lanternToggle = 0;
+  private secondOrb?: Orb;
+  private butterflies: PaperButterfly[] = [];
+  private butterflyCooldown = 6000;
+  private windMarkedUntil = -10000;
+  private defeatAnimating = false;
+  private hintWhiteShown = false;
+  private hintUltShown = false;
+  private hintCoreShown = false;
 
   preload() {
     this.load.image('mortuary', 'art/mortuary.webp');
@@ -129,6 +174,7 @@ class NightWatch extends Phaser.Scene {
     room.setScale(Math.max(W / room.width, H / room.height));
     this.add.rectangle(W / 2, H / 2, W, H, 0x041018, 0.16);
     this.add.ellipse(652, 593, 258, 34, 0x000000, 0.52);
+    this.lightGfx = this.add.graphics().setBlendMode(Phaser.BlendModes.ADD);
     if (this.textures.exists('bride') && this.textures.exists('bride-unveiled')) {
       bakeBrideMotion(this.textures);
       if (this.game.renderer.type !== Phaser.WEBGL) bakeBellCast(this.textures);
@@ -154,6 +200,12 @@ class NightWatch extends Phaser.Scene {
       fontFamily: 'Microsoft JhengHei, sans-serif', fontSize: '29px', fontStyle: 'bold',
       color: '#ffe0a2', stroke: '#251318', strokeThickness: 6,
     }).setDepth(3).setOrigin(0.5).setVisible(false);
+    this.gestureLabels = Array.from({ length: 5 }, () =>
+      this.add.text(0, 0, '', {
+        fontFamily: 'Microsoft JhengHei, sans-serif', fontSize: '20px', fontStyle: 'bold',
+        color: '#ffffff', stroke: '#09090b', strokeThickness: 4,
+      }).setDepth(7).setOrigin(0.5).setVisible(false),
+    );
     this.flames = Array.from({ length: 35 }, (_, i) => ({
       x: (i * 149 + 67) % W, y: 220 + (i * 97) % 450, phase: i * 1.7,
     }));
@@ -178,7 +230,14 @@ class NightWatch extends Phaser.Scene {
         this.syncButtons();
       },
       pause: () => { if (this.mode === 'fight') this.pause(); },
+      cycleElement: () => this.cycleElement(),
+      triggerUlt: () => this.tryStartUltimate(),
     });
+    this.input.keyboard?.on('keydown-ONE', () => this.setElement('fire'));
+    this.input.keyboard?.on('keydown-TWO', () => this.setElement('thunder'));
+    this.input.keyboard?.on('keydown-THREE', () => this.setElement('wind'));
+    this.input.keyboard?.on('keydown-Q', () => this.cycleElement());
+    this.input.keyboard?.on('keydown-E', () => this.tryStartUltimate());
     window.addEventListener('blur', () => { if (this.mode === 'fight') this.pause(); });
     this.input.keyboard?.addCapture(['ESC']);
     this.input.keyboard?.on('keydown-ESC', (event: KeyboardEvent) => {
@@ -196,6 +255,10 @@ class NightWatch extends Phaser.Scene {
       if (this.sfx.muted) ui.mute.click();
       this.music.play('title');
     });
+    ui.winView?.addEventListener('click', () => {
+      const rear = ui.panel.classList.toggle('win-rear');
+      ui.winView.textContent = rear ? '切換正面視角' : '切換背面視角';
+    });
     ui.mute.addEventListener('click', () => {
       this.sfx.muted = !this.sfx.muted;
       this.music.setMuted(this.sfx.muted);
@@ -209,9 +272,20 @@ class NightWatch extends Phaser.Scene {
   private bindMouse() {
     const phaserInput = this.input;
     phaserInput.mouse?.disableContextMenu();
-    phaserInput.on('pointermove', (p: Phaser.Input.Pointer) => { if (!p.wasTouch) this.readPointer(p); });
+    phaserInput.on('pointermove', (p: Phaser.Input.Pointer) => {
+      if (this.gesture.active) {
+        this.handleGestureStroke(p.x, p.y);
+        return;
+      }
+      if (!p.wasTouch) this.readPointer(p);
+    });
     phaserInput.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      if (this.mode !== 'fight' || p.wasTouch) return;
+      if (this.mode !== 'fight') return;
+      if (this.gesture.active) {
+        this.handleGestureStroke(p.x, p.y);
+        return;
+      }
+      if (p.wasTouch) return;
       if (p.button === 1) { this.pause(); return; }
       this.readPointer(p);
       this.updateButtons(p.buttons);
@@ -250,6 +324,22 @@ class NightWatch extends Phaser.Scene {
 
   /** 開新的一場：所有戰鬥狀態回到初始值。新增欄位時記得在這裡重設。 */
   private start() {
+    this.spirit = 40;
+    this.activeElement = 'fire';
+    this.gesture = createIdleGestureState();
+    this.gestureLabels.forEach((lbl) => lbl.setVisible(false));
+    this.flyingTalismans = [];
+    this.elementalBursts = [];
+    this.ultExplosion = undefined;
+    this.isWhiteLantern = false;
+    this.lanternToggle = 0;
+    this.secondOrb = undefined;
+    this.butterflies = [];
+    this.butterflyCooldown = 6000;
+    this.windMarkedUntil = -10000;
+    this.defeatAnimating = false;
+    this.hintWhiteShown = this.hintUltShown = this.hintCoreShown = false;
+    this.bossSprite.setAlpha(1);
     this.boss = createEnemy();
     this.script = createScript();
     this.stats = freshStats();
@@ -313,7 +403,27 @@ class NightWatch extends Phaser.Scene {
     this.lanternSprite.setVisible(false);
     this.soulCore.setVisible(false);
     this.accent.setVisible(false);
-    showPanelText(title, description, action);
+    showPanelText(title, description, action, mode === 'win');
+  }
+
+  private spawnComicSfx(x: number, y: number, text: string, color: string, angleDeg = -8, size = 34) {
+    const label = this.add.text(x, y, text, {
+      fontFamily: '"Microsoft JhengHei", Impact, sans-serif',
+      fontSize: `${size}px`,
+      fontStyle: 'bold',
+      color,
+      stroke: '#09090b',
+      strokeThickness: 6,
+    }).setOrigin(0.5).setDepth(6).setAngle(angleDeg).setScale(0.5);
+    this.tweens.add({
+      targets: label,
+      scale: 1.12,
+      y: y - 26,
+      alpha: 0,
+      duration: 720,
+      ease: 'Back.Out',
+      onComplete: () => label.destroy(),
+    });
   }
 
   /** 依震動表晃動鏡頭。HTML 血條不在畫布上，所以不會跟著晃。 */
@@ -428,7 +538,8 @@ class NightWatch extends Phaser.Scene {
 
   private classifyAim(x: number, y: number): AimTarget {
     const ribbon = this.ribbonTarget();
-    if (ribbon && inEllipse(x, y, ribbon.x, ribbon.y, 47, 47)) return 'ribbon';
+    const ribbonRadius = document.body.classList.contains('screen-controls') ? 58 : 47;
+    if (ribbon && inEllipse(x, y, ribbon.x, ribbon.y, ribbonRadius, ribbonRadius)) return 'ribbon';
     if (this.script.move === 'charge') {
       const bell = this.bellPoint(this.chargePoseTime());
       if (this.timeMs < this.script.moveAt && inEllipse(x, y, bell.x, bell.y, 40, 40)) return 'bell';
@@ -443,32 +554,136 @@ class NightWatch extends Phaser.Scene {
     return this.hitsBride(x, y) ? 'body' : 'none';
   }
 
+  private setElement(el: 'fire' | 'thunder' | 'wind') {
+    if (this.mode !== 'fight' || this.activeElement === el) return;
+    this.activeElement = el;
+    this.showAccent(`切換${TALISMAN_SPECS[el].label}`);
+    this.sfx.play('wardRecharge');
+  }
+
+  private cycleElement() {
+    const order: Array<'fire' | 'thunder' | 'wind'> = ['fire', 'thunder', 'wind'];
+    this.setElement(order[(order.indexOf(this.activeElement) + 1) % order.length]);
+  }
+
+  private tryStartUltimate() {
+    if (this.mode !== 'fight' || this.gesture.active || this.defeatAnimating) return;
+    const def = ULTIMATE_REGISTRY[this.selectedUltId];
+    if (this.spirit < def.spiritCost) {
+      this.showAccent(`咒力不足 ${def.spiritCost}`);
+      return;
+    }
+    this.controls.reset();
+    startBulletTimeGesture(this.gesture, this.selectedUltId, this.realMs);
+    this.input.setDefaultCursor('crosshair');
+    this.showAccent('子彈時間・一筆連陣!');
+    this.sfx.play('phaseTurn');
+  }
+
+  private handleGestureStroke(x: number, y: number) {
+    const res = advanceGestureAt(this.gesture, x, y);
+    if (res === 'hit') {
+      this.sfx.play('bellHit', 1 + this.gesture.connectedCount * 0.14);
+      this.spark(x, y, gold, 180);
+    } else if (res === 'complete') {
+      this.resolveUltimate(true);
+    }
+  }
+
+  private resolveUltimate(fullPower: boolean) {
+    if (!this.gesture.active) return;
+    const def = ULTIMATE_REGISTRY[this.gesture.ultId];
+    const connected = this.gesture.connectedCount;
+    this.gesture.active = false;
+    this.gestureLabels.forEach((lbl) => lbl.setVisible(false));
+    this.input.setDefaultCursor('none');
+    if (fullPower) {
+      this.spirit = Math.max(0, this.spirit - def.spiritCost);
+      this.ultExplosion = { born: this.timeMs, duration: 760, fullPower: true };
+      this.boss.hp = Math.max(0, this.boss.hp - def.fullDamage);
+      this.feedback.number(650, 290, def.fullDamage, 'core', this.timeMs);
+      this.spawnComicSfx(650, 220, `${def.name}!!`, '#facc15', -5, 42);
+      if (this.script.move === 'charge' || this.script.move === 'bell' || this.script.move === 'ribbon') {
+        cancelMove(this.script, this.timeMs, scriptTiming.interruptRecoveryMs);
+        this.stats.interrupts++;
+      }
+      if (this.boss.seal > 0) {
+        this.boss.seal = 0;
+        this.sealBroken();
+      } else {
+        this.boss.coreUntil = Math.max(this.boss.coreUntil, this.timeMs + 2800);
+      }
+      this.recoilUntil = this.timeMs + 600;
+      this.triggerBrideMotion(-0.85);
+      this.shake('unveil');
+      this.sfx.play('chargeBurst');
+    } else if (connected >= 3) {
+      this.spirit = Math.max(0, this.spirit - Math.round(def.spiritCost * 0.5));
+      this.ultExplosion = { born: this.timeMs, duration: 480, fullPower: false };
+      this.boss.hp = Math.max(0, this.boss.hp - def.partialDamage);
+      this.feedback.number(650, 310, def.partialDamage, 'boss', this.timeMs);
+      this.spawnComicSfx(650, 240, '三才震擊!', '#38bdf8', -6, 34);
+      this.shake('interrupt');
+      this.sfx.play('interrupt');
+    } else {
+      this.showAccent('結印中斷');
+      this.sfx.play('blocked');
+    }
+  }
+
   /** 擲出一張符：在發射當下用準星位置判定打到什麼，再分派各自的效果。 */
   private fire() {
-    this.nextShot = this.realMs + tuning.shotInterval;
+    const chosenSpec = TALISMAN_SPECS[this.activeElement];
+    const element: TalismanElement = this.spirit >= chosenSpec.spiritCost ? this.activeElement : 'basic';
+    const spec = TALISMAN_SPECS[element];
+    if (spec.spiritCost > 0) this.spirit = Math.max(0, this.spirit - spec.spiritCost);
+
+    this.nextShot = this.realMs + spec.cooldownMs;
     const { x, y } = this.aim;
     const from = this.throwOrigin(1);
     this.shotTrail = { x, y, fromX: from.x, fromY: from.y, until: this.timeMs + 106 };
+    this.flyingTalismans.push({
+      fromX: from.x, fromY: from.y, toX: x, toY: y, born: this.timeMs,
+      duration: element === 'wind' ? 115 : 145, element, spinSign: Math.random() > 0.5 ? 1 : -1,
+    });
+    this.elementalBursts.push({ x, y, born: this.timeMs + 75, duration: 240, element });
+
+    const bfRadius = element === 'wind' ? 42 : 28;
+    for (let i = this.butterflies.length - 1; i >= 0; i--) {
+      const bf = this.butterflies[i];
+      if (inEllipse(x, y, bf.x, bf.y, bfRadius, bfRadius)) {
+        this.butterflies.splice(i, 1);
+        this.ward.energy = Math.min(32, this.ward.energy + 12);
+        this.spirit = Math.min(100, this.spirit + 8);
+        this.spark(x, y, teal, 200);
+        this.feedback.number(x, y, 12, 'ward', this.timeMs);
+        this.sfx.play('wardRecharge');
+        this.sfx.play('throw');
+        return;
+      }
+    }
+
     const target = this.classifyAim(x, y);
     if (target !== 'none' && target !== 'blocked') this.aimHit = { x, y, until: this.timeMs + 115 };
 
     if (target === 'ribbon') {
       this.ribbonHits++;
-      this.spark(x, y, teal, 160);
+      this.spark(x, y, spec.color, 160);
       this.sfx.play('ribbonHit', (430 + 150 * this.ribbonHits) / 430);
       if (this.ribbonHits >= 2) {
         cancelMove(this.script, this.timeMs, scriptTiming.ribbonKnockbackRecoveryMs);
         this.recoilUntil = this.timeMs + 420;
         this.triggerBrideMotion(-0.50);
         this.showAccent('擊退！');
+        this.spawnComicSfx(x + 70, y - 20, '退散!!', '#82f9d1', -8, 32);
         this.shake('interrupt');
       }
     } else if (target === 'bell') {
       const bell = this.bellPoint(this.chargePoseTime());
-      this.bellHits++;
+      this.bellHits += spec.breakHits;
       if (this.bellHits >= this.breakHits) this.stopCast(bell.x, bell.y);
       else {
-        this.spark(bell.x, bell.y, gold, 175);
+        this.spark(bell.x, bell.y, spec.color, 175);
         this.sfx.play('bellHit', (650 + this.bellHits * 86) / 650);
       }
     } else if (target === 'blocked') {
@@ -476,24 +691,52 @@ class NightWatch extends Phaser.Scene {
       this.showAccent('無效');
       this.sfx.play('blocked');
     } else if (target === 'lantern' && this.orb) {
-      this.lanternBurst = { x: this.orb.x, y: this.orb.y, at: this.timeMs };
-      this.orb = undefined;
-      this.spark(x, y, gold, 235);
-      this.sfx.play('lanternBreak');
+      if (this.isWhiteLantern) {
+        this.lanternBurst = { x: this.orb.x, y: this.orb.y, at: this.timeMs };
+        this.orb = undefined;
+        this.isWhiteLantern = false;
+        this.playerHp = Math.max(0, this.playerHp - 8);
+        this.feedback.number(x, y, 8, 'player', this.timeMs);
+        this.showAccent('白燈反咒！');
+        this.spark(x, y, 0xe0f2fe, 260);
+        this.sfx.play('hurt');
+        this.shake('hurt');
+      } else {
+        this.lanternBurst = { x: this.orb.x, y: this.orb.y, at: this.timeMs };
+        this.orb = undefined;
+        this.spirit = Math.min(100, this.spirit + 8);
+        this.spark(x, y, spec.color, 235);
+        this.sfx.play('lanternBreak');
+      }
     } else if (target === 'veil') {
       const previousSeal = this.boss.seal;
       shootEnemy(this.boss, 'seal', this.timeMs);
+      if (element === 'fire' && this.boss.seal > 0) shootEnemy(this.boss, 'seal', this.timeMs);
+      if (element === 'fire' && this.timeMs < this.windMarkedUntil && this.boss.seal > 0) {
+        shootEnemy(this.boss, 'seal', this.timeMs);
+        this.windMarkedUntil = -10000;
+        this.spawnComicSfx(x, y - 36, '風助火勢!!', '#fb923c', -10, 32);
+      }
       this.feedback.number(x, y, previousSeal - this.boss.seal, 'veil', this.timeMs);
       if (this.boss.seal === 0) this.sealBroken();
-      else this.spark(x, y, gold);
+      else this.spark(x, y, spec.color);
     } else if (target === 'core' || target === 'body') {
-      const damage = shootEnemy(this.boss, target, this.timeMs);
-      if (damage > 0) {
-        this.feedback.number(x, y, damage, target === 'core' ? 'core' : 'boss', this.timeMs);
+      if (element === 'wind') this.windMarkedUntil = this.timeMs + 4000;
+      const rawDamage = shootEnemy(this.boss, target, this.timeMs);
+      let finalDamage = element === 'basic' ? Math.round(rawDamage * 0.72) : rawDamage;
+      if (element === 'fire' && this.timeMs < this.windMarkedUntil && rawDamage > 0) {
+        finalDamage = Math.round(rawDamage * 1.6);
+        this.windMarkedUntil = -10000;
+        this.spawnComicSfx(x + 40, y - 34, '風助火勢!!', '#fb923c', -8, 32);
+      }
+      const diff = finalDamage - rawDamage;
+      if (diff !== 0) this.boss.hp = Phaser.Math.Clamp(this.boss.hp - diff, 0, tuning.maxBossHp);
+      if (finalDamage > 0) {
+        this.feedback.number(x, y, finalDamage, target === 'core' ? 'core' : 'boss', this.timeMs);
         if (target === 'body') this.reactToAim(x, y);
         else this.soulHitAt = this.timeMs;
       }
-      this.spark(x, y, target === 'core' ? teal : gold);
+      this.spark(x, y, target === 'core' ? teal : spec.color);
       this.sfx.play(target === 'core' ? 'coreHit' : 'bossHit');
     } else {
       this.feedback.scenery(x, y, this.timeMs);
@@ -541,6 +784,10 @@ class NightWatch extends Phaser.Scene {
     this.sfx.play('unveil');
     this.shake('unveil');
     this.hitStop(hitStopMs.unveil);
+    if (!this.hintCoreShown) {
+      this.hintCoreShown = true;
+      this.spawnComicSfx(650, 175, '紅蓋頭已破・瞄準玉佩靈核!', '#82f9d1', 0, 26);
+    }
   }
 
   private triggerBrideMotion(strength: number) {
@@ -591,7 +838,11 @@ class NightWatch extends Phaser.Scene {
       if (source === 'ribbon') this.ribbonExit = undefined;
       if (source === 'charge') this.chargeBurstAt = -10000;
       this.stats.guards++;
-      if (perfect) this.stats.perfectGuards++;
+      this.spirit = Math.min(100, this.spirit + (perfect ? 22 : 10));
+      if (perfect) {
+        this.stats.perfectGuards++;
+        this.spawnComicSfx(x - 60, y - 40, 'メメタァ!! 咒力+22', '#82f9d1', -12, 30);
+      }
       this.showAccent(perfect ? '鏘！精準格擋' : '鏘！');
       this.sfx.play(perfect ? 'perfectGuard' : 'guard');
       this.shake(perfect ? 'perfectGuard' : 'guard');
@@ -655,15 +906,24 @@ class NightWatch extends Phaser.Scene {
     if (due === 'lantern') {
       const { x, y } = this.bellPoint(0);
       this.triggerBrideMotion(0.66);
-      this.showAccent('叮鈴——');
+      this.lanternToggle++;
+      this.isWhiteLantern = phase === 2 && this.lanternToggle % 2 === 0;
+      this.showAccent(this.isWhiteLantern ? '白魂燈・勿射!' : '叮鈴——');
+      if (this.isWhiteLantern && !this.hintWhiteShown) {
+        this.hintWhiteShown = true;
+        this.spawnComicSfx(x, y - 48, '白燈勿射・橫劍格擋!', '#e0f2fe', -5, 24);
+      }
       this.orb = { x, y, fromX: x, fromY: y, born: this.timeMs, duration: scriptTiming.lanternFlightMs[phase] };
+      if (phase === 2 && this.boss.hp <= tuning.maxBossHp * 0.25) {
+        this.secondOrb = { x: x + 70, y: y - 16, fromX: x + 70, fromY: y - 16, born: this.timeMs, duration: scriptTiming.lanternFlightMs[phase] + 180 };
+      }
       this.sfx.play('lanternRelease');
     }
     if (due === 'bell' || due === 'ribbon') this.damage(moveTable[due].damage, due);
     finishMove(this.script, phase, this.timeMs);
   }
 
-  private animateFire() {
+  private animateFire(stepMs: number) {
     const orb = this.orb;
     if (orb) {
       const t = Math.min(1, (this.timeMs - orb.born) / orb.duration);
@@ -672,8 +932,41 @@ class NightWatch extends Phaser.Scene {
       orb.y = path.y;
       if (t === 1) {
         this.orb = undefined;
+        this.isWhiteLantern = false;
         if (!this.controls.warding) this.lanternArrival = { x: orb.x, y: orb.y, at: this.timeMs };
         this.damage(moveTable.lantern.damage, 'lantern');
+      }
+    }
+    if (this.secondOrb) {
+      const sOrb = this.secondOrb;
+      const t2 = Math.min(1, (this.timeMs - sOrb.born) / sOrb.duration);
+      const path2 = lanternPath(sOrb, t2, W, H);
+      sOrb.x = W - path2.x;
+      sOrb.y = path2.y;
+      if (t2 === 1) {
+        this.secondOrb = undefined;
+        this.damage(moveTable.lantern.damage, 'lantern');
+      }
+    }
+    if (this.boss.phase === 2) {
+      this.butterflyCooldown -= stepMs;
+      if (this.butterflyCooldown <= 0 && this.butterflies.length < 2) {
+        this.butterflyCooldown = 6800;
+        const fromLeft = Math.random() > 0.5;
+        const baseY = 230 + Math.random() * 220;
+        this.butterflies.push({
+          x: fromLeft ? 120 : W - 120,
+          y: baseY,
+          baseY,
+          vx: (fromLeft ? 1 : -1) * (125 + Math.random() * 45),
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+      for (let i = this.butterflies.length - 1; i >= 0; i--) {
+        const bf = this.butterflies[i];
+        bf.x += bf.vx * (stepMs / 1000);
+        bf.y = bf.baseY + Math.sin(this.timeMs * 0.008 + bf.phase) * 26;
+        if (bf.x < 80 || bf.x > W - 80) this.butterflies.splice(i, 1);
       }
     }
   }
@@ -688,10 +981,24 @@ class NightWatch extends Phaser.Scene {
       return;
     }
     if (this.mode !== 'fight') return;
+    if (this.defeatAnimating) {
+      this.realMs += Math.min(dt, 64);
+      this.timeMs += Math.min(dt, 64) * 0.25;
+      this.draw(this.timeMs / 1000);
+      return;
+    }
     const inputStep = Math.min(dt, 64);
     const counterTime = this.script.move === 'ribbon' && this.script.moveAt - this.timeMs <= rushMs;
-    const step = inputStep * (counterTime ? ribbonSlowFactor : 1);
+    const timeScale = this.gesture.active
+      ? ULTIMATE_REGISTRY[this.gesture.ultId].bulletTimeScale
+      : counterTime
+        ? ribbonSlowFactor
+        : 1;
+    const step = inputStep * timeScale;
     this.realMs += inputStep;
+    if (this.gesture.active && this.realMs >= this.gesture.expiresAt) {
+      this.resolveUltimate(false);
+    }
     // [舊代碼備查 2026-12-03] if (this.guardContact && this.realMs - this.guardContact.at < guardStop(this.guardContact.perfect))
     // 頓幀原本只給格擋用，改成通用的 hitStopUntil，破咒、揭面、重擊也能共用。
     if (this.realMs < this.hitStopUntil) {
@@ -700,6 +1007,13 @@ class NightWatch extends Phaser.Scene {
       return;
     }
     this.timeMs += step;
+    if (!this.gesture.active) {
+      this.spirit = Math.min(100, this.spirit + 2.5 * (step / 1000));
+      if (!this.hintUltShown && this.spirit >= ULTIMATE_REGISTRY[this.selectedUltId].spiritCost) {
+        this.hintUltShown = true;
+        this.spawnComicSfx(640, 145, '咒力已滿・按 [E] 畫五芒星大陣!', '#facc15', 0, 26);
+      }
+    }
     const beforeWard = this.ward.energy;
     stepWard(this.ward, this.timeMs, step);
     if (beforeWard < this.ward.energy && this.timeMs - step <= this.ward.resumeAt) this.sfx.play('wardRecharge');
@@ -722,17 +1036,45 @@ class NightWatch extends Phaser.Scene {
     this.bossSprite.setScale(0.32);
     this.bossSprite.rotation = (move === 'bell' ? -0.055 : Math.sin(t * 2) * 0.017) + recoil * 0.12 + flinch * 0.10;
     refreshSeal(this.boss, this.timeMs);
-    if (held && !warding && this.realMs >= this.nextShot) this.fire();
-    this.animateFire();
+    if (held && !warding && !this.gesture.active && this.realMs >= this.nextShot) this.fire();
+    this.animateFire(step);
     if (this.boss.hp <= 0 || this.playerHp <= 0) {
       const win = this.playerHp > 0;
+      if (win) {
+        this.defeatAnimating = true;
+        this.gesture.active = false;
+        this.gestureLabels.forEach((lbl) => lbl.setVisible(false));
+        this.controls.reset();
+        this.boss.seal = 0;
+        this.bossSprite.setVisible(true).setTexture('bride-unveiled');
+        this.liveRigs.forEach((rig) => rig.draw(this.bossSprite, 0, false, 0, 0));
+        this.spawnComicSfx(650, 250, '陰婚破散・伏魔!!', '#facc15', -6, 44);
+        this.shake('unveil');
+        this.sfx.play('unveil');
+        this.tweens.add({
+          targets: this.bossSprite,
+          y: 638,
+          alpha: 0.22,
+          angle: -8,
+          duration: 920,
+          ease: 'Cubic.Out',
+          onComplete: () => {
+            this.defeatAnimating = false;
+            this.stats.timeMs = this.timeMs;
+            this.showPanel('win', '冥婚曲終', settlementText(this.stats), '重入喜堂');
+          },
+        });
+        return;
+      }
       this.stats.timeMs = this.timeMs;
-      this.showPanel(win ? 'win' : 'loss', win ? '冥婚曲終' : '你被留在喜堂', settlementText(this.stats), '重入喜堂');
+      this.showPanel('loss', '你被留在喜堂', settlementText(this.stats), '重入喜堂');
       return;
     }
     if (this.boss.phase === 1 && this.boss.hp <= tuning.maxBossHp / 2 && this.script.move === 'idle') {
       this.boss.phase = 2;
       this.orb = undefined;
+      this.secondOrb = undefined;
+      this.isWhiteLantern = false;
       this.interrupt = undefined;
       startTurn(this.script, this.timeMs);
       this.speak('既來了，\n就留下喝杯喜酒。');
@@ -757,17 +1099,47 @@ class NightWatch extends Phaser.Scene {
   }
 
   private updateHud() {
+    const ultCost = ULTIMATE_REGISTRY[this.selectedUltId].spiritCost;
+    const spec = this.spirit >= TALISMAN_SPECS[this.activeElement].spiritCost
+      ? TALISMAN_SPECS[this.activeElement]
+      : TALISMAN_SPECS.basic;
     refreshHud({
-      bossHp: this.boss.hp, playerHp: this.playerHp, ward: this.ward.energy, phase: this.boss.phase,
-      warding: this.controls.warding, held: this.controls.held,
+      bossHp: this.boss.hp,
+      playerHp: this.playerHp,
+      ward: this.ward.energy,
+      spirit: this.spirit,
+      elementBadge: spec.badge,
+      phase: this.boss.phase,
+      warding: this.controls.warding,
+      held: this.controls.held,
+      ultReady: this.spirit >= ultCost && !this.gesture.active,
     });
   }
 
+  private drawMortuaryLights(t: number) {
+    const lg = this.lightGfx.clear();
+    const flicker = 0.85 + Math.sin(t * 3.7) * 0.08 + Math.sin(t * 8.3) * 0.07;
+    const isP2 = this.boss.phase === 2;
+    const lanternColor = isP2 ? 0xd946ef : 0xffb347;
+    for (const lx of [175, 1105]) {
+      lg.fillStyle(lanternColor, 0.10 * flicker).fillCircle(lx, 215, 130 * flicker);
+      lg.fillStyle(0xffe2a2, 0.15 * flicker).fillCircle(lx, 215, 52 * flicker);
+    }
+    if (this.mode === 'fight') {
+      const auraColor = this.script.move === 'charge' ? 0xd946ef : isP2 ? 0xef4444 : teal;
+      lg.fillStyle(auraColor, (this.script.move === 'charge' ? 0.18 : 0.07) * flicker)
+        .fillCircle(this.bossSprite.x, this.bossSprite.y - 240, 175);
+    }
+  }
+
   private draw(t: number) {
+    this.drawMortuaryLights(t);
     const fx = this.fx.clear();
+    const isP2 = this.boss.phase === 2;
     for (const mote of this.flames) {
-      fx.fillStyle(gold, 0.15 + (1 + Math.sin(t + mote.phase)) * 0.12);
-      fx.fillCircle(mote.x + Math.sin(t * 0.6 + mote.phase) * 17, mote.y - (t * 9 + mote.phase) % 95, 1.5);
+      const color = isP2 && mote.phase % 2 > 1 ? teal : gold;
+      fx.fillStyle(color, 0.16 + (1 + Math.sin(t + mote.phase)) * 0.14);
+      fx.fillCircle(mote.x + Math.sin(t * 0.6 + mote.phase) * 17, mote.y - (t * (isP2 ? 15 : 9) + mote.phase) % 95, isP2 ? 2.1 : 1.5);
     }
     if (this.mode !== 'fight') return;
     this.feedback.draw(t * 1000);
@@ -807,6 +1179,26 @@ class NightWatch extends Phaser.Scene {
       if (since >= 180) this.ribbonExit = undefined;
       else drawRibbonStrike(fx, this.ribbonExit, -since, this.timeMs);
     }
+    this.lanternSprite.setTint(this.isWhiteLantern ? 0xcffafe : 0xffffff);
+    if (this.orb && this.isWhiteLantern) {
+      const r = lanternRadius(this.orb, this.timeMs);
+      fx.lineStyle(3, 0xe0f2fe, 0.9).strokeCircle(this.orb.x, this.orb.y, r * 1.15);
+    }
+    if (this.secondOrb) {
+      const r2 = lanternRadius(this.secondOrb, this.timeMs);
+      fx.fillStyle(0xe0f2fe, 0.72).fillCircle(this.secondOrb.x, this.secondOrb.y, r2 * 0.7);
+      fx.lineStyle(2.5, 0xbae6fd, 0.92).strokeCircle(this.secondOrb.x, this.secondOrb.y, r2 * 1.15);
+    }
+    if (this.timeMs < this.windMarkedUntil) {
+      fx.lineStyle(2, 0x34d399, 0.65).strokeEllipse(this.bossSprite.x, this.bossSprite.y - 240, 140, 46);
+    }
+    for (const bf of this.butterflies) {
+      const flap = 0.5 + Math.abs(Math.sin(t * 16 + bf.phase)) * 0.5;
+      fx.fillStyle(0xe0f2fe, 0.85);
+      fx.fillTriangle(bf.x, bf.y, bf.x - 14 * flap, bf.y - 10, bf.x - 10 * flap, bf.y + 9);
+      fx.fillTriangle(bf.x, bf.y, bf.x + 14 * flap, bf.y - 10, bf.x + 10 * flap, bf.y + 9);
+      fx.lineStyle(1.5, teal, 0.7).strokeCircle(bf.x, bf.y, 18);
+    }
     const finished = drawLantern(fx, this.lanternSprite, {
       orb: this.orb, arrival: this.lanternArrival, burst: this.lanternBurst, contact: this.guardContact,
       timeMs: this.timeMs, realMs: this.realMs, width: W, height: H,
@@ -838,11 +1230,23 @@ class NightWatch extends Phaser.Scene {
       fx.lineStyle(10 * (1 - burst) + 2, 0xd45a8f, (1 - burst) * 0.86)
         .strokeCircle(W / 2, H * 0.48, 32 + burst * W * 0.7);
     }
+    drawFlyingTalismans(fx, this.flyingTalismans, this.timeMs);
+    drawElementalBursts(fx, this.elementalBursts, this.timeMs);
+    if (this.ultExplosion && drawUltimateExplosion(fx, this.ultExplosion, this.timeMs)) {
+      this.ultExplosion = undefined;
+    }
+    drawBulletTimeGesture(fx, this.gestureLabels, this.gesture, this.realMs);
     const cursor = this.sights.clear();
     const { x, y } = this.aim;
     const hit = this.aimHit;
+    const aimTarget = this.classifyAim(x, y);
+    if (aimTarget === 'core' || aimTarget === 'veil') {
+      const lockColor = aimTarget === 'core' ? teal : gold;
+      const lr = 16 + Math.sin(t * 14) * 3;
+      cursor.lineStyle(2, lockColor, 0.88).strokeCircle(x, y, lr);
+    }
     const confirmed = !!hit && hit.until > this.timeMs && Math.hypot(x - hit.x, y - hit.y) < 20;
-    drawCombatSight(cursor, this.throwOrigin(kick), this.aim, this.classifyAim(x, y),
+    drawCombatSight(cursor, this.throwOrigin(kick), this.aim, aimTarget,
       !this.controls.warding && (this.controls.held || this.timeMs < this.aimGuideUntil), confirmed);
   }
 

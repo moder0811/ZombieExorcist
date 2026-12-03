@@ -17,17 +17,37 @@
 #touch-aim, #touch-controls button { pointer-events: auto; touch-action: none; }
 #touch-pause { right: 2%; top: 15%; padding: .4em .7em; }
 #touch-aim {
-  width: clamp(70px, 13vw, 120px); aspect-ratio: 1; display: grid;
-  place-content: center; gap: 3px; text-align: center; font-size: 12px;
-  color: #f3e4ca; background: #141a1bbd; border: 1px solid #dbc08c91; border-radius: 50%;
+  width: 96px; height: 96px; display: grid;
+  place-content: center; gap: 2px; text-align: center; font-size: 11px;
+  color: #f3e4ca; background: #141a1ba8; border: 1.5px dashed #dbc08c91; border-radius: 50%;
 }
-#touch-aim strong { font-size: 24px; line-height: 1; }
-.touch-actions { display: flex; align-items: flex-end; gap: clamp(8px, 1.5vw, 18px); }
-.touch-actions button {
-  min-height: 50px; min-width: 50px; border: 1px solid #d9ba83a8; border-radius: 50%;
-  background: #131b1bdd; color: #f5e6c7; font-size: 13px; font-weight: 700;
+#touch-aim strong { font-size: 20px; line-height: 1; }
+.touch-arc { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
+.touch-subrow { display: flex; align-items: center; gap: 10px; margin-right: 6px; pointer-events: auto; }
+.touch-actions { display: flex; align-items: flex-end; gap: 12px; pointer-events: auto; }
+#touch-element { width: 44px; height: 44px; border-radius: 50%; border: 1.5px solid #fbbf24b0; background: #18181bb8; color: #fde68a; font-size: 11px; font-weight: 700; }
+#touch-ult { width: 48px; height: 48px; border-radius: 50%; border: 1.5px solid #94a3b866; background: #18181bb8; color: #94a3b8; font-size: 10px; font-weight: 800; }
+#touch-ult.ready { border-color: #facc15; background: radial-gradient(circle, #eab308d8, #a16207d8); color: #fff; box-shadow: 0 0 14px #facc15a0; }
+#touch-guard { width: 50px; height: 50px; border: 2px solid #2dd4bf; border-radius: 50%; background: #0f766eb0; color: #fff; font-size: 12px; font-weight: 700; }
+#touch-fire { width: 64px; height: 64px; border: 2px solid #ffcf7a; border-radius: 50%; background: #b45309c4; color: #fff; font-size: 14px; font-weight: 800; }
+#spirit { height: 4px; margin: .35em 0; }
+#spirit::-webkit-progress-value { background: #f59e0b; }
+#spirit::-moz-progress-bar { background: #f59e0b; }
+#spirit-val { font-style: normal; color: #fbbf24; margin-left: 4px; }
+#stance-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+#element-pill { padding: 2px 8px; border-radius: 999px; background: rgba(249, 115, 22, 0.25); color: #fdba74; font-size: 12px; font-weight: 700; }
+#panel.win-panel {
+  align-items: end;
+  background:
+    linear-gradient(180deg, rgba(16, 8, 14, 0.08) 0%, rgba(16, 8, 14, 0.35) 54%, rgba(9, 13, 13, 0.94) 84%),
+    url('art/ghost-bride-defeated-front.webp') center 15% / cover no-repeat;
 }
-#touch-fire { width: clamp(58px, 10vw, 82px); aspect-ratio: 1; background: #72502bea; }
+#panel.win-panel.win-rear {
+  background:
+    linear-gradient(180deg, rgba(16, 8, 14, 0.08) 0%, rgba(16, 8, 14, 0.35) 54%, rgba(9, 13, 13, 0.94) 84%),
+    url('art/ghost-bride-defeated-rear.webp') center 15% / cover no-repeat;
+}
+#win-view { margin: .65em 0 0 .45em; border: 1px solid #cabca380; background: #101817d9; color: #f3e3c3; padding: .64em .85em; font-size: clamp(12px, 1.4vw, 16px); }
 #touch-aim.dragging, .touch-actions button[aria-pressed=true] { border-color: #ffee9f; background: #927449e8; }
 @media (orientation: portrait) {
   .screen-controls #stage { min-height: 0; }

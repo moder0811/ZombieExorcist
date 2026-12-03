@@ -4,20 +4,26 @@
 <section id="game" aria-label="陰婚喜堂"></section>
 <header id="boss-hud" class="fight" hidden><div class="boss-caption"><span>守夜之敵</span><strong>鬼新娘</strong><span id="phase">一階</span></div><progress id="boss" max="2400" value="2400" aria-label="鬼新娘血量"></progress></header>
 <footer id="hud" class="fight" hidden>
-<div class="player"><span>護身符</span><progress id="ward" value="32" max="32" aria-label="護身符能量"></progress><span>氣血</span><progress id="hp" value="100" max="100" aria-label="氣血"></progress></div>
-<div id="stance"></div>
+<div class="player"><span>護身符</span><progress id="ward" value="32" max="32" aria-label="護身符能量"></progress><span>氣血</span><progress id="hp" value="100" max="100" aria-label="氣血"></progress><span>咒力 <em id="spirit-val">40</em></span><progress id="spirit" value="40" max="100" aria-label="咒力"></progress></div>
+<div id="stance-wrap"><div id="element-pill">🔥 火符 [1/2/3]</div><div id="stance"></div></div>
 <div class="ammo"><span>鎮魂符</span><strong aria-label="無限">∞</strong></div>
 </footer>
-<div id="keys" class="fight" hidden>左鍵擲符 · 右鍵橫劍 · 中鍵或 Esc 暫停</div>
-<section id="panel"><div class="panel-copy"><p class="chapter">第一夜　｜　陰婚夜宴</p><h1 id="title">天師鬥殭屍</h1><p id="description">紅蓋頭一掀，引魂鈴就響了。<br>亮圈出現時，連續打中引魂鈴破咒。</p><button id="action" disabled>踏入喜堂 <span aria-hidden="true">↗</span></button><button id="theme-preview" type="button">試聽首頁配樂</button><p class="controls">滑鼠瞄準　·　鍵盤操作</p></div></section>
+<div id="keys" class="fight" hidden>左鍵擲符 · 右鍵橫劍 · [1/2/3]或[Q]換符 · [E]五行五芒星陣 · Esc暫停</div>
+<section id="panel"><div class="panel-copy"><p class="chapter">第一夜　｜　陰婚夜宴</p><h1 id="title">天師鬥殭屍</h1><p id="description">紅蓋頭一掀，引魂鈴就響了。<br>亮圈出現時，連續打中引魂鈴破咒；精準格擋回咒力，集滿 80 按 [E] 畫五芒星大陣。</p><button id="action" disabled>踏入喜堂 <span aria-hidden="true">↗</span></button><button id="theme-preview" type="button">試聽首頁配樂</button><button id="win-view" type="button" hidden>切換背面視角</button><p class="controls">滑鼠瞄準　·　鍵盤操作</p></div></section>
 <button id="mute" type="button" aria-pressed="false">聲音開啟</button>
 <button id="input-mode" type="button" aria-pressed="false">螢幕操作</button>
 </section>
 <section id="touch-controls" class="fight" aria-label="螢幕操作" hidden>
-  <div id="touch-aim"><strong aria-hidden="true">⊕</strong><span>拖曳瞄準</span></div>
-  <div class="touch-actions">
-    <button id="touch-guard" type="button" aria-pressed="false">格擋</button>
-    <button id="touch-fire" type="button" aria-pressed="false">擲符</button>
+  <div id="touch-aim"><strong aria-hidden="true">⊕</strong><span>瞄準</span></div>
+  <div class="touch-arc">
+    <div class="touch-subrow">
+      <button id="touch-element" type="button">換符</button>
+      <button id="touch-ult" type="button" disabled>五行陣</button>
+    </div>
+    <div class="touch-actions">
+      <button id="touch-guard" type="button" aria-pressed="false">格擋</button>
+      <button id="touch-fire" type="button" aria-pressed="false">擲符</button>
+    </div>
   </div>
   <button id="touch-pause" type="button">暫停</button>
 </section>

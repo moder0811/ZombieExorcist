@@ -6,18 +6,39 @@ export const ui = {
   panel: element('panel'), title: element('title'), description: element('description'),
   action: element<HTMLButtonElement>('action'), mute: element<HTMLButtonElement>('mute'),
   themePreview: element<HTMLButtonElement>('theme-preview'),
+  winView: element<HTMLButtonElement>('win-view'),
   phase: element('phase'), boss: element<HTMLProgressElement>('boss'),
-  ward: element<HTMLProgressElement>('ward'), hp: element<HTMLProgressElement>('hp'), stance: element('stance'),
+  ward: element<HTMLProgressElement>('ward'), hp: element<HTMLProgressElement>('hp'),
+  spirit: element<HTMLProgressElement>('spirit'), spiritVal: element('spirit-val'),
+  elementPill: element('element-pill'), stance: element('stance'),
+  touchUlt: element<HTMLButtonElement>('touch-ult'),
   fight: Array.from(document.querySelectorAll<HTMLElement>('.fight')),
 };
 
-export type HudState = { bossHp: number; playerHp: number; ward: number; phase: 1 | 2; warding: boolean; held: boolean };
+export type HudState = {
+  bossHp: number;
+  playerHp: number;
+  ward: number;
+  spirit: number;
+  elementBadge: string;
+  phase: 1 | 2;
+  warding: boolean;
+  held: boolean;
+  ultReady: boolean;
+};
 
-/** 每格更新血條與姿勢文字。 */
+/** 每格更新血條、咒力與姿勢文字。 */
 export function refreshHud(state: HudState) {
   ui.boss.value = state.bossHp;
   ui.hp.value = state.playerHp;
   ui.ward.value = state.ward;
+  if (ui.spirit) ui.spirit.value = state.spirit;
+  if (ui.spiritVal) ui.spiritVal.textContent = String(Math.floor(state.spirit));
+  if (ui.elementPill) ui.elementPill.textContent = state.elementBadge;
+  if (ui.touchUlt) {
+    ui.touchUlt.disabled = !state.ultReady;
+    ui.touchUlt.classList.toggle('ready', state.ultReady);
+  }
   ui.phase.textContent = state.phase === 1 ? '一階' : '二階';
   ui.stance.textContent = state.warding ? '橫劍格擋' : state.held ? '擲符' : '待命';
 }
@@ -29,8 +50,14 @@ export function showFightHud(visible: boolean) {
 }
 
 /** 顯示標題、暫停或結算面板，並把焦點放到主要按鈕，方便直接按 Enter。 */
-export function showPanelText(title: string, description: string, action: string) {
+export function showPanelText(title: string, description: string, action: string, isWin = false) {
   ui.themePreview.hidden = true;
+  if (ui.winView) {
+    ui.winView.hidden = !isWin;
+    ui.winView.textContent = '切換背面視角';
+  }
+  ui.panel.classList.toggle('win-panel', isWin);
+  ui.panel.classList.remove('win-rear');
   showFightHud(false);
   ui.title.textContent = title;
   ui.description.textContent = description;
