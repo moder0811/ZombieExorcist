@@ -54,7 +54,10 @@
   .screen-controls #stage { min-height: 0; }
   .screen-controls #touch-controls { position: relative; padding-top: 22px; }
   .screen-controls #touch-aim { width: 94px; }
-  .screen-controls #touch-pause { top: 4px; right: 5%; }
+  /* [舊代碼備查 2026-12-03] .screen-controls #touch-pause { top: 4px; right: 5%; }
+     換掉原因：直向時右上角正好是「換符／五行陣」那一排，暫停鈕會疊在五行陣上。
+     新寫法：改放左上、瞄準盤的正上方，那裡沒有其他按鈕，也離右手拇指的攻擊區遠，不容易誤觸暫停。 */
+  .screen-controls #touch-pause { top: 4px; left: 5%; right: auto; }
   .screen-controls #hud { bottom: 6%; }
 }
 
