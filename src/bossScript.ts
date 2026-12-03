@@ -139,3 +139,16 @@ export function startTurn(script: BossScript, now: number) {
   script.move = 'turn';
   script.moveAt = now + scriptTiming.turnMs;
 }
+
+/**
+ * 終極詛咒（docs/25 待決第 1 題：乙，二階門檻詛咒）。
+ * 二階血量降到 hpRatio 以下時，下一個空檔插隊放一次「蓄力」——外觀與破咒操作完全沿用蓄力（射鈴 6 下打斷），
+ * 差別只在沒打斷時：不是扣血，而是把玩家拖進陰界倖存戰（survivor.html 那間測試房）。每場固定 1 次，打斷也算用掉。
+ * 前搖沿用 moveTable.charge（3 秒），所以這裡只放門檻。
+ */
+export const curseTuning = { hpRatio: 0.3 } as const;
+
+/** 這一格要不要排入終極詛咒：二階、血量到門檻、這場還沒放過。純函式，方便測試門檻邊界。 */
+export function shouldQueueCurse(phase: Phase, hp: number, maxHp: number, used: boolean) {
+  return phase === 2 && !used && hp > 0 && hp <= maxHp * curseTuning.hpRatio;
+}

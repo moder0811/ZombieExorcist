@@ -32,8 +32,10 @@ import {
 import { BattleMusic } from './battleMusic';
 import { drawGuardContact, guardEffectMs, guardQuality, guardStop, type GuardContact, type GuardSource } from './guardContact';
 import {
-  beginNextMove, cancelMove, createScript, dueMove, finishMove, interjectMove, moveTable, ribbonStage, ribbonTiming, scriptTiming, startTurn,
+  beginNextMove, cancelMove, createScript, dueMove, finishMove, interjectMove, moveTable, ribbonStage, ribbonTiming, scriptTiming,
+  shouldQueueCurse, startTurn,
 } from './bossScript';
+import { SurvivorScene, type SurvivorEntry } from './survivor/SurvivorScene';
 import { resolvePlayerHit, whiteLanternBackfire } from './playerHit';
 import { PlayerInput } from './playerInput';
 import { refreshHud, settlementText, showFightHud, showPanelText, ui } from './hud';
@@ -63,7 +65,9 @@ import {
 import { enterFullscreenLandscape, setupLayout } from './layout';
 import './style.css';
 
-type Mode = 'title' | 'fight' | 'pause' | 'win' | 'loss';
+// [舊代碼備查 2026-12-04] type Mode = 'title' | 'fight' | 'pause' | 'win' | 'loss';
+// 新增 nether：被終極詛咒拖進陰界期間。主場景暫停、update 也直接返回，等陰界場景結束再切回 fight。
+type Mode = 'title' | 'fight' | 'pause' | 'win' | 'loss' | 'nether';
 
 interface PaperButterfly {
   x: number;
@@ -185,6 +189,13 @@ class NightWatch extends Phaser.Scene {
   private jiggle = createJiggle();
   /** 已觸發、等空檔插隊出招。 */
   private rageQueued = false;
+  /**
+   * 終極詛咒（docs/25 待決第 1 題乙）：curseQueued 等空檔插隊；curseCasting 代表目前這次「蓄力」其實是詛咒；
+   * curseUsed 一場只放一次（被射鈴打斷也算用掉）。
+   */
+  private curseQueued = false;
+  private curseCasting = false;
+  private curseUsed = false;
   /** 怒喝立繪（與站姿同畫布，交叉淡入）。 */
   private rageSprite?: Phaser.GameObjects.Image;
   /** 怒喝立繪淡出的起點（百鬼迎親結束時記錄）。 */
@@ -542,6 +553,8 @@ class NightWatch extends Phaser.Scene {
     this.rageMeter.reset();
     this.jiggle.reset();
     this.rageQueued = false;
+    this.curseQueued = this.curseCasting = this.curseUsed = false;
+    document.body.classList.remove('in-nether');
     this.rageFadeAt = -10000;
     this.rageSprite?.setVisible(false);
     this.paradeSprites.forEach((s) => s.setVisible(false));
@@ -693,7 +706,10 @@ class NightWatch extends Phaser.Scene {
     // [舊代碼備查 2026-12-03] this.stats.interrupts++;  三種打斷共用一個數字，改成分來源記數（總數不變）。
     countInterrupt(this.stats, 'bell');
     this.spark(x, y, gold, 320);
-    this.showAccent('鏘！');
+    // 打斷的是終極詛咒：這場的詛咒就此用掉，不會再放。
+    const brokeCurse = this.curseCasting;
+    this.curseCasting = false;
+    this.showAccent(brokeCurse ? '詛咒破！' : '鏘！');
     this.sfx.play('interrupt');
     this.shake('interrupt');
     this.hitStop(hitStopMs.interrupt);
@@ -1363,7 +1379,7 @@ class NightWatch extends Phaser.Scene {
     const cue = move === 'bell' ? '引魂鈴'
       // [舊代碼備查 2026-12-03] 舊版子彈時間時顯示「擊退 n/2 · x.x 秒」小字；新版倒數改由畫面上方的大字負責，這裡只在逼近前提示。
       : move === 'ribbon' ? this.ribbonTarget() ? '' : '紅袖逼近'
-      : move === 'charge' ? '破咒 ' + this.bellHits + '/' + this.breakHits + ' · ' + (Math.max(0, moveAt - this.timeMs) / 1000).toFixed(1) + ' 秒'
+      : move === 'charge' ? (this.curseCasting ? '終極詛咒 · ' : '') + '破咒 ' + this.bellHits + '/' + this.breakHits + ' · ' + (Math.max(0, moveAt - this.timeMs) / 1000).toFixed(1) + ' 秒'
       : this.boss.seal === 0 ? '魂印 · ' + Math.ceil((this.boss.coreUntil - this.timeMs) / 1000) + ' 秒' : '';
     this.cue.setVisible(!!cue);
     if (cue) this.cue.setText(cue).setPosition(this.bossSprite.x + 186, this.seal.y + (this.ribbonTarget() ? 28 : 109));
@@ -1562,6 +1578,21 @@ class NightWatch extends Phaser.Scene {
       this.shake('unveil');
       this.sfx.play('phaseTurn');
     }
+    // 終極詛咒：門檻到了就在下一個空檔插隊，外觀與破咒操作沿用蓄力（charge），只在結算時改成拖入陰界。
+    if (this.curseQueued && !this.rageQueued && !this.lanternBusy() && interjectMove(this.script, 'charge', phase, this.timeMs)) {
+      this.curseQueued = false;
+      this.curseUsed = true;
+      this.curseCasting = true;
+      this.lanternReleaseAt = this.timeMs + 720;
+      this.bellHits = 0;
+      this.chargeX = this.bossSprite.x;
+      this.sfx.play('chargeStart');
+      this.tauntDuration = 2400;
+      this.taunt.setText('黃泉路上，\n陪我走一程吧。');
+      this.tauntStarted = this.timeMs;
+      this.spawnComicSfx(640, 200, '終極詛咒・陰界之門', '#c084fc', -4, 46);
+      this.shake('unveil');
+    }
     // [舊代碼備查 2026-12-04] beginNextMove(..., !!this.orb)：只看大燈。小燈和白燈還在飛時也要等，不然會跟下一招疊在一起。
     const started = beginNextMove(this.script, phase, this.timeMs, this.lanternBusy());
     if (started === 'lantern') this.lanternReleaseAt = this.script.moveAt;
@@ -1593,6 +1624,14 @@ class NightWatch extends Phaser.Scene {
     }
     const due = dueMove(this.script, this.timeMs);
     if (!due) return;
+    if (due === 'charge' && this.curseCasting) {
+      // 終極詛咒沒被打斷：不扣血，改成把玩家拖進陰界。
+      this.curseCasting = false;
+      this.lanternReleaseAt = -1000;
+      finishMove(this.script, phase, this.timeMs);
+      this.enterNether();
+      return;
+    }
     if (due === 'charge') {
       this.chargeBurstAt = this.timeMs;
       this.lanternReleaseAt = -1000;
@@ -1637,6 +1676,57 @@ class NightWatch extends Phaser.Scene {
     if (due === 'bell' || due === 'ribbon') this.damage(moveTable[due].damage, due);
     if (due === 'rage') this.resolveParade();
     finishMove(this.script, phase, this.timeMs);
+  }
+
+  /**
+   * 被終極詛咒拖入陰界：收掉戰鬥介面，暫停本場景，疊上陰界倖存戰場景。
+   * 進場規則（試玩假設，docs/25 待決第 2 題）：帶著目前氣血進去；咒力、護身符、首領血量都凍結不動。
+   * Phaser 的 scene.launch 會把陰界場景加在場景清單最後，所以畫在喜堂上面；scene.pause 讓喜堂的 update 和輸入都停住。
+   */
+  private enterNether() {
+    this.mode = 'nether';
+    document.body.classList.add('in-nether');
+    this.resetTouch();
+    this.controls.reset();
+    this.gesture.active = false;
+    this.gestureLabels.forEach((lbl) => lbl.setVisible(false));
+    showFightHud(false);
+    ui.panel.hidden = true;
+    this.input.setDefaultCursor('default');
+    this.taunt.setVisible(false);
+    this.cue.setVisible(false);
+    this.sfx.play('phaseTurn');
+    const entry: SurvivorEntry = {
+      hp: this.playerHp,
+      maxHp: this.maxHp(),
+      onExit: (result) => this.leaveNether(result),
+    };
+    this.scene.launch('survivor', entry);
+    this.scene.pause();
+  }
+
+  /**
+   * 從陰界回來：活著走出門就帶著剩下的氣血回喜堂繼續打；在陰界倒下就等於這場輸了。
+   * 首領趁機恢復的處罰、或走出陰界的獎勵都還沒定（docs/25 待決第 2 題），目前兩者皆無。
+   */
+  private leaveNether(result: { win: boolean; hp: number }) {
+    this.scene.resume();
+    document.body.classList.remove('in-nether');
+    this.playerHp = Math.max(0, Math.min(this.maxHp(), result.hp));
+    if (!result.win) {
+      this.stats.timeMs = this.timeMs;
+      this.mode = 'loss';
+      this.showPanel('loss', '你被留在陰界', settlementText(this.stats, difficultyModes[this.difficulty].label), '重入喜堂');
+      return;
+    }
+    this.mode = 'fight';
+    showFightHud(true);
+    this.input.setDefaultCursor('none');
+    // 不走 speak()：speak 會播既有語音檔，台詞對不上，這裡只顯示文字泡泡（同百鬼迎親）。
+    this.tauntDuration = 1800;
+    this.taunt.setText('……竟走得出來？');
+    this.tauntStarted = this.timeMs;
+    this.shake('unveil');
   }
 
   private animateFire(stepMs: number) {
@@ -1843,6 +1933,9 @@ class NightWatch extends Phaser.Scene {
       this.shake('unveil');
     }
     if (this.boss.phase === 2 && this.boss.hp <= tuning.maxBossHp * .25) this.music.addPressure();
+    if (!this.curseQueued && shouldQueueCurse(this.boss.phase as 1 | 2, this.boss.hp, tuning.maxBossHp, this.curseUsed)) {
+      this.curseQueued = true;
+    }
     this.attack();
     const pose = this.boss.seal > 0 ? 'bride' : 'bride-unveiled';
     const elapsed = this.interrupt?.poseTime ?? (this.script.move === 'charge' ? this.chargePoseTime() : this.timeMs - this.lanternReleaseAt);
@@ -2085,7 +2178,9 @@ class NightWatch extends Phaser.Scene {
 // 換掉原因：手機橫向滿版要在執行中切換 Scale 模式（FIT ↔ ENVELOP），layout.ts 需要拿到 game。
 const game = new Phaser.Game({
   type: Phaser.AUTO, parent: 'game', width: W, height: H,
-  backgroundColor: '#10191a', scene: NightWatch,
+  // [舊代碼備查 2026-12-04] scene: NightWatch,
+  // 加上陰界倖存戰場景：清單第一個會自動開始，第二個要等終極詛咒用 scene.launch 才啟動。
+  backgroundColor: '#10191a', scene: [NightWatch, SurvivorScene],
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
 });
 setupLayout(game);

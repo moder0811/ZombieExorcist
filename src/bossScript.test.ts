@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   beginNextMove, cancelMove, createScript, dueMove, finishMove, moveTable, ribbonCounterGameMs, ribbonStage,
-  ribbonTiming, scriptTiming, sequences, startTurn,
+  ribbonTiming, scriptTiming, sequences, shouldQueueCurse, startTurn,
   type BossScript, type Phase,
 } from './bossScript';
 
@@ -118,5 +118,15 @@ describe('插隊出招（百鬼迎親）', () => {
   it('百鬼迎親不在固定循環裡', () => {
     expect(sequences[1].includes('rage')).toBe(false);
     expect(sequences[2].includes('rage')).toBe(false);
+  });
+});
+
+describe('終極詛咒觸發門檻', () => {
+  it('二階、血量 30% 以下、這場還沒放過才排入', () => {
+    expect(shouldQueueCurse(2, 720, 2400, false)).toBe(true);
+    expect(shouldQueueCurse(2, 721, 2400, false)).toBe(false);
+    expect(shouldQueueCurse(1, 500, 2400, false)).toBe(false);
+    expect(shouldQueueCurse(2, 500, 2400, true)).toBe(false);
+    expect(shouldQueueCurse(2, 0, 2400, false)).toBe(false);
   });
 });

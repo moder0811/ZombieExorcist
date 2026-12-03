@@ -234,3 +234,5 @@
   border: 1.5px solid color-mix(in srgb, var(--tone) 55%, transparent); background: radial-gradient(circle at 50% 38%, #26201ce6, #0d0f0fd9 72%); }
 #touch-pause .ico { --ico: .42; }
 #touch-pause::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; }
+/* 2026-12-04 陰界倖存戰嵌入：被拖入陰界期間收起喜堂的浮動按鈕，避免蓋住陰界左上的氣血字。 */
+body.in-nether #input-mode, body.in-nether #mute, body.in-nether #fullscreen { display: none !important; }

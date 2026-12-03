@@ -11,6 +11,15 @@ import {
 } from './survivorRules';
 import { facingOf, jiangshiFrame, taoistFrame, type Facing } from './survivorAnim';
 
+/**
+ * 從鬼新娘戰被拖進來時帶的資料（scene.launch 的第二個參數）。沒有這份資料就是 survivor.html 的獨立測試房。
+ * hp／maxHp 用喜堂的氣血單位（新手 250、挑戰 150），出來時把剩下的氣血交回去。
+ */
+export type SurvivorEntry = { hp: number; maxHp: number; onExit: (result: { win: boolean; hp: number }) => void };
+
+/** 嵌入模式下，勝負字幕停留多久才回喜堂。 */
+const exitDelayMs = 1600;
+
 type Talisman = { pos: Vec; vel: Vec; target: Target; born: number };
 type Ring = { x: number; y: number; at: number; color: number };
 type Hud = { box: Phaser.Geom.Rectangle; label: string };
@@ -40,6 +49,11 @@ export class SurvivorScene extends Phaser.Scene {
   private moving = false;
   private runMs = 0;
   private hp = T.playerHp;
+  private maxHp = T.playerHp;
+  /** 從喜堂進來時的資料；undefined 代表獨立測試房。 */
+  private entry?: SurvivorEntry;
+  /** 嵌入模式：已經把結果交回喜堂了（避免重複呼叫）。 */
+  private exited = false;
   private hurtAt = -10000;
   private hits = 0;
   private zombies: Zombie[] = [];
@@ -63,6 +77,12 @@ export class SurvivorScene extends Phaser.Scene {
 
   constructor() {
     super('survivor');
+  }
+
+  /** Phaser 在 create() 之前呼叫；scene.launch 傳進來的資料在這裡收。獨立測試頁沒有資料，data 是空物件。 */
+  init(data?: Partial<SurvivorEntry>) {
+    this.entry = data && typeof data.onExit === 'function' ? data as SurvivorEntry : undefined;
+    this.exited = false;
   }
 
   preload() {
@@ -107,12 +127,17 @@ export class SurvivorScene extends Phaser.Scene {
     const kb = this.input.keyboard!;
     const K = Phaser.Input.Keyboard.KeyCodes;
     this.keys = kb.addKeys({ up: K.UP, down: K.DOWN, left: K.LEFT, right: K.RIGHT, w: K.W, a: K.A, s: K.S, d: K.D }) as never;
-    kb.on('keydown-ONE', () => this.setMode('near'));
-    kb.on('keydown-TWO', () => this.setMode('auto'));
-    kb.on('keydown-THREE', () => this.setMode('button'));
     kb.on('keydown-E', () => this.pressLine());
     kb.on('keydown-SPACE', () => this.pressLine());
-    kb.on('keydown-R', () => this.restart());
+    // 測試用切換只在獨立測試房開放；從喜堂進來時固定「走近優先」、不能重來。
+    if (!this.entry) {
+      kb.on('keydown-ONE', () => this.setMode('near'));
+      kb.on('keydown-TWO', () => this.setMode('auto'));
+      kb.on('keydown-THREE', () => this.setMode('button'));
+      kb.on('keydown-R', () => this.restart());
+    } else {
+      this.texts.help.setText('WASD／方向鍵移動 · 滑鼠或手指按住拖曳 · 攻擊自動 · 斬斷三個紅線結，從上方門口逃出');
+    }
 
     // 多點觸控：搖桿只認第一根按下的手指；另一根手指可以同時按「斷開紅線」鈕。
     this.input.addPointer(2);
@@ -132,7 +157,10 @@ export class SurvivorScene extends Phaser.Scene {
   private restart() {
     this.now = 0;
     this.player = { ...room.playerStart };
-    this.hp = T.playerHp;
+    // [舊代碼備查 2026-12-04] this.hp = T.playerHp;（只有獨立測試房，固定 100）
+    this.maxHp = this.entry?.maxHp ?? T.playerHp;
+    this.hp = this.entry?.hp ?? T.playerHp;
+    this.mode = 'near';
     this.hurtAt = -10000;
     this.hits = 0;
     this.zombies = [];
@@ -144,7 +172,7 @@ export class SurvivorScene extends Phaser.Scene {
     this.knotHitAt = room.knots.map(() => -10000);
     this.lockedUntil = 0;
     this.result = undefined;
-    this.floatText = undefined;
+    this.floatText = this.entry ? { text: '被拖入陰界——斬斷三個紅線結，從門口逃出！', at: 0 } : undefined;
     this.stick = undefined;
     this.nextFire = 400;
     for (let i = 0; i < T.startZombies; i++) this.spawn(i * 220);
@@ -158,8 +186,8 @@ export class SurvivorScene extends Phaser.Scene {
 
   /** 手指或滑鼠按下：先看是不是點到介面鈕，不是的話就當搖桿圓心。 */
   private pointerDown(p: Phaser.Input.Pointer) {
-    if (this.result) { this.restart(); return; }
-    if (this.modeChip.box.contains(p.x, p.y)) {
+    if (this.result) { if (!this.entry) this.restart(); return; }
+    if (!this.entry && this.modeChip.box.contains(p.x, p.y)) {
       this.setMode(lineModes[(lineModes.indexOf(this.mode) + 1) % lineModes.length]);
       return;
     }
@@ -200,6 +228,16 @@ export class SurvivorScene extends Phaser.Scene {
   update(_time: number, deltaMs: number) {
     const dt = Math.min(50, deltaMs);
     if (!this.result) this.tick(dt);
+    else if (this.entry && !this.exited && this.now - this.result.at >= exitDelayMs) {
+      // 嵌入模式：字幕停一下再回喜堂。先停掉自己，再通知喜堂恢復。
+      this.exited = true;
+      const { onExit } = this.entry;
+      const result = { win: this.result.win, hp: this.hp };
+      this.scene.stop();
+      onExit(result);
+      return;
+    }
+    if (this.result) this.now += dt; // 結果畫面也讓時間往前走，上面的延遲才算得到
     this.draw();
   }
 
@@ -296,7 +334,9 @@ export class SurvivorScene extends Phaser.Scene {
   }
 
   private hurt() {
-    this.hp = Math.max(0, this.hp - T.contactDamage);
+    // [舊代碼備查 2026-12-04] this.hp = Math.max(0, this.hp - T.contactDamage);（固定扣 10，氣血上限 100）
+    // 從喜堂進來時氣血上限是 250／150，按比例放大，讓「被壓一次扣一成」的手感和測試房一致。
+    this.hp = Math.max(0, this.hp - T.contactDamage * (this.maxHp / T.playerHp));
     this.hurtAt = this.now;
     this.hits++;
     this.cameras.main.shake(140, 0.006);
@@ -456,14 +496,15 @@ export class SurvivorScene extends Phaser.Scene {
 
   private drawHud(ui: Phaser.GameObjects.Graphics) {
     ui.fillStyle(0x101817, 0.85).fillRect(24, 50, 220, 12);
-    ui.fillStyle(0x82ad90, 1).fillRect(24, 50, 220 * (this.hp / T.playerHp), 12);
+    ui.fillStyle(0x82ad90, 1).fillRect(24, 50, 220 * Math.max(0, this.hp / this.maxHp), 12);
     this.texts.hp.setText(`氣血 ${this.hp}　受擊 ${this.hits}`);
     // [舊代碼備查 2026-12-04] `牽魂紅線 ${this.lineHp} / ${T.lineHp}`
     const knotsLeft = this.knots.filter((hp) => hp > 0).length;
     this.texts.line.setText(knotsLeft ? `紅線結 ${knotsLeft} / ${room.knots.length}` : '出口開啟');
     const chip = this.modeChip.box;
-    ui.fillStyle(0x101817, 0.9).fillRoundedRect(chip.x, chip.y, chip.width, chip.height, 8);
-    ui.lineStyle(1.5, 0xcabca3, 0.5).strokeRoundedRect(chip.x, chip.y, chip.width, chip.height, 8);
+    this.texts.mode.setVisible(!this.entry);
+    if (!this.entry) ui.fillStyle(0x101817, 0.9).fillRoundedRect(chip.x, chip.y, chip.width, chip.height, 8);
+    if (!this.entry) ui.lineStyle(1.5, 0xcabca3, 0.5).strokeRoundedRect(chip.x, chip.y, chip.width, chip.height, 8);
     this.texts.mode.setText(`紅線選法：${modeNames[this.mode]}`);
 
     // 靠近某個結時，在玩家頭上提示（走近優先模式下等於告訴玩家「已經在打結了」）。
@@ -498,6 +539,13 @@ export class SurvivorScene extends Phaser.Scene {
     if (this.result) {
       ui.fillStyle(0x000000, 0.6).fillRect(0, 0, W, H);
       const secs = (this.result.at / 1000).toFixed(1);
+      if (this.entry) {
+        this.texts.result.setVisible(true).setText(this.result.win
+          ? `走出陰界！
+氣血 ${Math.ceil(this.hp)} · 回到喜堂…`
+          : '魂魄被留在陰界……');
+        return;
+      }
       this.texts.result.setVisible(true).setText(this.result.win
         ? `出門成功\n用時 ${secs} 秒 · 受擊 ${this.hits} 次\n\n點一下或按 [R] 重來`
         : `被困在陰界\n撐了 ${secs} 秒\n\n點一下或按 [R] 重來`);
