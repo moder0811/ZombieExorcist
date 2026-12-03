@@ -89,6 +89,11 @@ const cues = {
     { wave: 'triangle', from: 480, to: 72, seconds: 0.26, gain: 0.16 },
     { wave: 'noise', from: 1200, to: 3000, seconds: 0.26, gain: 0.05, q: 0.9 },
   ],
+  // 紅袖子彈時間的倒數提示音：短促的高音「叮」加一點木魚感的雜訊，每秒一聲，越接近 0 音越高（由 pitch 控制）。
+  ribbonTick: [
+    { wave: 'square', from: 880, to: 860, seconds: 0.09, gain: 0.06 },
+    { wave: 'noise', from: 1400, to: 900, seconds: 0.04, gain: 0.05, q: 4 },
+  ],
   lanternRelease: [{ wave: 'triangle', from: 124, to: 255, seconds: 0.35, gain: 0.12 }],
   wardRecharge: [{ wave: 'sine', from: 210, to: 530, seconds: 0.24, gain: 0.13 }],
   phaseTurn: [

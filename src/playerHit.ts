@@ -19,7 +19,15 @@ export type PlayerHit = {
  * 舊版在格擋減傷後也會計數，結算看不出玩家擋下了幾招。
  * 精準格擋不碰護身符，所以不會重設回充計時，這點沿用原行為。
  */
-export function resolvePlayerHit(amount: number, guard: GuardResult, ward: Ward, hp: number, now: number): PlayerHit {
+export function resolvePlayerHit(
+  amount: number, guard: GuardResult, ward: Ward, hp: number, now: number, guardFactor?: number,
+): PlayerHit {
+  // guardFactor：「擋不乾淨」的招式（目前只有紅袖）傳入，格擋（含精準）一律只承受這個比例，
+  // 例如 0.5 就是 40 → 20。沒傳時沿用一般規則：一般格擋剩四分之一、精準格擋全擋。
+  if (guardFactor !== undefined && guard !== 'none') {
+    const { absorbed, overflow } = damageWard(ward, Math.ceil(amount * guardFactor), now);
+    return { absorbed, taken: Math.min(hp, overflow), counted: false };
+  }
   if (guard === 'perfect') return { absorbed: 0, taken: 0, counted: false };
   const incoming = guard === 'normal' ? guardedDamage(amount) : amount;
   const { absorbed, overflow } = damageWard(ward, incoming, now);

@@ -10,12 +10,58 @@ export type ScriptMove = Move | 'idle' | 'turn';
  * 每招的前搖（lead，出招到生效的毫秒數）與命中傷害，依階段分開。
  * 調數值只改這張表，`main.ts` 不再寫死三元運算式。
  */
+/**
+ * 紅袖逼近（ribbon）的分段時間。2026-12-03 改成「逼近 → 子彈時間倒數 → 擊破或重傷」。
+ * - windupMs：起手，新娘舉袖、袖口亮紅光。
+ * - approachMs：逼近，袖口從新娘身邊朝鏡頭放大，正常速度。
+ * - counterRealMs：子彈時間的「實際」秒數。手機觸控瞄準比滑鼠慢，所以用玩家感受到的真實時間來設計。
+ * - slowFactor：子彈時間的遊戲速度倍率。遊戲時間 = 實際時間 × 倍率。
+ * - breakHits：擊破袖口需要打中幾次。
+ * - guardFactor：格擋時承受的傷害比例。紅袖擋得住但只減半，鼓勵玩家去打。
+ * 以上數值都從這裡調，`main.ts` 與繪製模組只讀不寫。
+ */
+export const ribbonTiming = {
+  windupMs: 600,
+  approachMs: 1200,
+  counterRealMs: 2000,
+  slowFactor: 0.25,
+  breakHits: 3,
+  guardFactor: 0.5,
+} as const;
+
+/** 子彈時間在「遊戲時間」裡佔多久（實際 2 秒 × 0.25 = 500 ms）。 */
+export const ribbonCounterGameMs = ribbonTiming.counterRealMs * ribbonTiming.slowFactor;
+
+/** 紅袖整招的前搖（遊戲時間），由三段加總，避免改一段忘了改總數。 */
+const ribbonLead = ribbonTiming.windupMs + ribbonTiming.approachMs + ribbonCounterGameMs;
+
 export const moveTable: Record<Move, { lead: Record<Phase, number>; damage: number }> = {
   lantern: { lead: { 1: 720, 2: 720 }, damage: 12 },
   charge: { lead: { 1: 3000, 2: 3000 }, damage: 38 },
   bell: { lead: { 1: 1600, 2: 1200 }, damage: 20 },
-  ribbon: { lead: { 1: 950, 2: 950 }, damage: 25 },
+  // [舊代碼備查 2026-12-03] ribbon: { lead: { 1: 950, 2: 950 }, damage: 25 },
+  // 換掉原因：舊版紅綢只飛 255 ms、傷害比蓄力還低又能完全格擋，沒有壓迫感。新版拉長成三段並改為重傷 40。
+  ribbon: { lead: { 1: ribbonLead, 2: ribbonLead }, damage: 40 },
 };
+
+export type RibbonStage = 'windup' | 'approach' | 'counter';
+
+/**
+ * 依「距離生效還剩多少遊戲毫秒」判斷紅袖在哪一段。
+ * 回傳 progress（該段的進度 0→1）與 realLeftMs（子彈時間剩下的實際毫秒，給倒數用；其他段為 0）。
+ * 純函式，方便單元測試；remaining <= 0 代表已經生效，回傳 undefined。
+ */
+export function ribbonStage(remaining: number): { stage: RibbonStage; progress: number; realLeftMs: number } | undefined {
+  if (remaining <= 0) return undefined;
+  if (remaining <= ribbonCounterGameMs) {
+    return { stage: 'counter', progress: 1 - remaining / ribbonCounterGameMs, realLeftMs: remaining / ribbonTiming.slowFactor };
+  }
+  const approachEnd = ribbonCounterGameMs + ribbonTiming.approachMs;
+  if (remaining <= approachEnd) {
+    return { stage: 'approach', progress: 1 - (remaining - ribbonCounterGameMs) / ribbonTiming.approachMs, realLeftMs: 0 };
+  }
+  return { stage: 'windup', progress: Math.max(0, 1 - (remaining - approachEnd) / ribbonTiming.windupMs), realLeftMs: 0 };
+}
 
 /** 固定出招循環。固定順序方便玩家背譜練習，也讓調數值時能用同一序列比較。 */
 export const sequences: Record<Phase, readonly Move[]> = {

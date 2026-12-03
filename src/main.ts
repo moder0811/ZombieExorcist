@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 // 鬼新娘 Boss 戰的 Phaser 場景：把輸入、出招排程、受擊結算、繪製與音效模組接在一起。
 // 2026-12-03 拆分：出招表 → bossScript.ts、受擊結算 → playerHit.ts、按鍵狀態 → playerInput.ts、
 // HTML 介面 → hud.ts、魂燈與蓄力繪製 → lanternFx.ts、音效 → sfx.ts。本檔只保留場景流程與 Boss 本體相關的繪製。
@@ -11,11 +12,16 @@ import { createWard, stepWard } from './ward';
 import { connectTouchControls } from './touchControls';
 import { drawCombatSight, type AimTarget } from './combatSight';
 import { drawSoulSeal } from './soulSealFx';
-import { drawRibbonStrike, drawRibbonCounter, ribbonCounterPoint, ribbonSlowFactor, rushMs } from './ribbonStrike';
+// [舊代碼備查 2026-12-03] import { drawRibbonStrike, drawRibbonCounter, ribbonCounterPoint, ribbonSlowFactor, rushMs } from './ribbonStrike';
+// 換掉原因：紅綢改版為紅袖逼近，分段與數值移到 bossScript.ribbonTiming，繪製改用下面這組函式。
+import {
+  cuffAt, drawRedVignette, drawRibbonFailFlash, drawRibbonShatter, drawRibbonSleeve, drawWeakPoint, weakPointAt,
+  type RibbonShatter,
+} from './ribbonStrike';
 import { BattleMusic } from './battleMusic';
 import { drawGuardContact, guardEffectMs, guardQuality, guardStop, type GuardContact, type GuardSource } from './guardContact';
 import {
-  beginNextMove, cancelMove, createScript, dueMove, finishMove, moveTable, scriptTiming, startTurn,
+  beginNextMove, cancelMove, createScript, dueMove, finishMove, moveTable, ribbonStage, ribbonTiming, scriptTiming, startTurn,
 } from './bossScript';
 import { resolvePlayerHit } from './playerHit';
 import { PlayerInput } from './playerInput';
@@ -128,9 +134,17 @@ class NightWatch extends Phaser.Scene {
   private throwHand!: Phaser.GameObjects.Image;
   private guardContact?: GuardContact;
   private interrupt?: { at: number; poseTime: number };
+  /** 這次紅袖是否已進入子彈時間（用來只在進入那一刻播一次音效）。 */
   private ribbonRush = false;
   private ribbonHits = 0;
-  private ribbonExit?: { x: number; y: number; at: number };
+  // [舊代碼備查 2026-12-03] private ribbonExit?: { x: number; y: number; at: number };
+  // 換掉原因：舊版生效後紅綢會再飛 180 ms 出畫面；新版改成擊破碎片（ribbonShatter）或重傷紅閃（ribbonFailAt）。
+  private ribbonShatter?: RibbonShatter;
+  private ribbonFailAt = -10000;
+  /** 子彈時間倒數上一次響提示音的整數秒，避免同一秒重複響。 */
+  private ribbonTickSec = -1;
+  private ribbonCountdown!: Phaser.GameObjects.Text;
+  private ribbonCountdownLabel!: Phaser.GameObjects.Text;
   private stats = freshStats();
   private orb?: Orb;
   private lanternSprite!: Phaser.GameObjects.Image;
@@ -200,6 +214,17 @@ class NightWatch extends Phaser.Scene {
       fontFamily: 'Microsoft JhengHei, sans-serif', fontSize: '29px', fontStyle: 'bold',
       color: '#ffe0a2', stroke: '#251318', strokeThickness: 6,
     }).setDepth(3).setOrigin(0.5).setVisible(false);
+    // 紅袖子彈時間的大字倒數，放在畫面上方中央，層級高於手和劍（depth 1）但低於準星（depth 4）。
+    // [舊代碼備查 2026-12-03] 初版把數字和「擊破袖口 n/3」放在同一個 96px 文字裡，兩行太高，數字被畫面上緣切掉。
+    this.ribbonCountdown = this.add.text(W / 2, 78, '', {
+      fontFamily: 'Noto Serif TC, PMingLiU, serif', fontSize: '84px', fontStyle: 'bold',
+      color: '#ffe9b0', stroke: '#4a0d1b', strokeThickness: 11,
+      shadow: { offsetX: 0, offsetY: 6, color: '#000000', blur: 12, fill: true, stroke: true },
+    }).setDepth(3.5).setOrigin(0.5).setVisible(false);
+    this.ribbonCountdownLabel = this.add.text(W / 2, 140, '', {
+      fontFamily: 'Microsoft JhengHei, sans-serif', fontSize: '28px', fontStyle: 'bold',
+      color: '#ffe0a2', stroke: '#251318', strokeThickness: 6,
+    }).setDepth(3.5).setOrigin(0.5).setVisible(false);
     this.gestureLabels = Array.from({ length: 5 }, () =>
       this.add.text(0, 0, '', {
         fontFamily: 'Microsoft JhengHei, sans-serif', fontSize: '20px', fontStyle: 'bold',
@@ -210,6 +235,9 @@ class NightWatch extends Phaser.Scene {
       x: (i * 149 + 67) % W, y: 220 + (i * 97) % 450, phase: i * 1.7,
     }));
     this.bindInput();
+    // 開發模式才把場景掛到 window，方便用瀏覽器主控台或自動化腳本直接觸發某一招來驗證畫面。
+    // import.meta.env.DEV 是 Vite 在建置時替換的常數，正式建置為 false，整段會被移除，不會上線。
+    if (import.meta.env.DEV) (window as unknown as { __nightWatch?: NightWatch }).__nightWatch = this;
     ui.action.disabled = ['mortuary', 'bride', 'bride-unveiled', 'sword', 'throw-hand', 'lantern', 'soul-core'].some((key) => !this.textures.exists(key));
     if (ui.action.disabled) ui.description.textContent = '戰場素材載入失敗，請重新整理。';
   }
@@ -366,7 +394,10 @@ class NightWatch extends Phaser.Scene {
     this.cue.setVisible(false);
     this.orb = this.impact = this.shotTrail = this.aimHit = undefined;
     this.aimGuideUntil = 0;
-    this.ribbonExit = undefined;
+    this.ribbonShatter = undefined;
+    this.ribbonFailAt = -10000;
+    this.ribbonTickSec = -1;
+    this.hideRibbonCountdown();
     this.ribbonRush = false;
     this.ribbonHits = 0;
     this.soulHitAt = -10000;
@@ -530,16 +561,65 @@ class NightWatch extends Phaser.Scene {
     };
   }
 
+  /** 紅袖目前的分段；不是紅袖或已生效時回傳 undefined。 */
+  private ribbonNow() {
+    if (this.script.move !== 'ribbon') return undefined;
+    return ribbonStage(this.script.moveAt - this.timeMs);
+  }
+
+  /** 紅袖目前的袖口位置與大小（逼近與子彈時間才有）。 */
+  private ribbonCuff() {
+    const now = this.ribbonNow();
+    if (!now || now.stage === 'windup') return undefined;
+    return cuffAt(this.anchor(90, -297), now.stage, now.progress, this.timeMs);
+  }
+
+  /**
+   * 弱點圈位置：只在子彈時間出現。
+   * [舊代碼備查 2026-12-03] 舊版：remaining <= rushMs 時回傳 ribbonCounterPoint(this.anchor(90, -297), remaining)。
+   */
   private ribbonTarget() {
-    const remaining = this.script.moveAt - this.timeMs;
-    if (this.script.move !== 'ribbon' || remaining > rushMs || remaining <= 0) return undefined;
-    return ribbonCounterPoint(this.anchor(90, -297), remaining);
+    const now = this.ribbonNow();
+    const cuff = this.ribbonCuff();
+    if (!now || now.stage !== 'counter' || !cuff) return undefined;
+    return weakPointAt(cuff, this.timeMs);
+  }
+
+  /** 收起子彈時間的倒數大字與小標。 */
+  private hideRibbonCountdown() {
+    this.ribbonCountdown.setVisible(false);
+    this.ribbonCountdownLabel.setVisible(false);
+  }
+
+  /** 弱點圈判定半徑：觸控瞄準比滑鼠粗，所以觸控模式放大。 */
+  private ribbonRadius() {
+    return document.body.classList.contains('screen-controls') ? 66 : 50;
+  }
+
+  /** 擊破紅袖（打滿弱點或大招震碎）：碎片演出、新娘踉蹌、給較長的破綻。 */
+  private shatterRibbon(text: string) {
+    const cuff = this.ribbonCuff();
+    if (cuff) this.ribbonShatter = { ...cuff, at: this.timeMs };
+    this.hideRibbonCountdown();
+    cancelMove(this.script, this.timeMs, scriptTiming.ribbonKnockbackRecoveryMs);
+    this.stats.interrupts++;
+    this.recoilUntil = this.timeMs + 520;
+    this.triggerBrideMotion(-0.7);
+    this.showAccent('擊破！');
+    this.spawnComicSfx(cuff?.x ?? 640, (cuff?.y ?? 360) - 40, text, '#82f9d1', -8, 40);
+    this.shake('unveil');
+    this.hitStop(hitStopMs.interrupt);
+    this.sfx.play('interrupt');
   }
 
   private classifyAim(x: number, y: number): AimTarget {
+    // [舊代碼備查 2026-12-03] const ribbonRadius = document.body.classList.contains('screen-controls') ? 58 : 47;
     const ribbon = this.ribbonTarget();
-    const ribbonRadius = document.body.classList.contains('screen-controls') ? 58 : 47;
+    const ribbonRadius = this.ribbonRadius();
     if (ribbon && inEllipse(x, y, ribbon.x, ribbon.y, ribbonRadius, ribbonRadius)) return 'ribbon';
+    // 巨大的袖口擋在新娘前面：打在袖口上但沒打中弱點算「無效」，不會穿過去打到新娘。
+    const cuff = this.ribbonCuff();
+    if (cuff && cuff.r > 60 && inEllipse(x, y, cuff.x, cuff.y, cuff.r * 1.05, cuff.r * 0.9)) return 'blocked';
     if (this.script.move === 'charge') {
       const bell = this.bellPoint(this.chargePoseTime());
       if (this.timeMs < this.script.moveAt && inEllipse(x, y, bell.x, bell.y, 40, 40)) return 'bell';
@@ -603,7 +683,11 @@ class NightWatch extends Phaser.Scene {
       this.boss.hp = Math.max(0, this.boss.hp - def.fullDamage);
       this.feedback.number(650, 290, def.fullDamage, 'core', this.timeMs);
       this.spawnComicSfx(650, 220, `${def.name}!!`, '#facc15', -5, 42);
-      if (this.script.move === 'charge' || this.script.move === 'bell' || this.script.move === 'ribbon') {
+      // 紅袖逼近中放出大招：直接震碎紅袖，當作大招的爽快回報（2026-12-03 拍板）。
+      const ribbonNow = this.ribbonNow();
+      if (ribbonNow && ribbonNow.stage !== 'windup') {
+        this.shatterRibbon('五行震碎紅袖!!');
+      } else if (this.script.move === 'charge' || this.script.move === 'bell' || this.script.move === 'ribbon') {
         cancelMove(this.script, this.timeMs, scriptTiming.interruptRecoveryMs);
         this.stats.interrupts++;
       }
@@ -670,13 +754,11 @@ class NightWatch extends Phaser.Scene {
       this.ribbonHits++;
       this.spark(x, y, spec.color, 160);
       this.sfx.play('ribbonHit', (430 + 150 * this.ribbonHits) / 430);
-      if (this.ribbonHits >= 2) {
-        cancelMove(this.script, this.timeMs, scriptTiming.ribbonKnockbackRecoveryMs);
-        this.recoilUntil = this.timeMs + 420;
-        this.triggerBrideMotion(-0.50);
-        this.showAccent('擊退！');
-        this.spawnComicSfx(x + 70, y - 20, '退散!!', '#82f9d1', -8, 32);
-        this.shake('interrupt');
+      // [舊代碼備查 2026-12-03] 舊版打 2 下就 cancelMove + 「擊退！」「退散!!」，沒有碎裂演出。
+      // 新版需要 ribbonTiming.breakHits（3）下，擊破時給碎片、頓幀與咒力，獎勵冒險去打。
+      if (this.ribbonHits >= ribbonTiming.breakHits) {
+        this.spirit = Math.min(100, this.spirit + 12);
+        this.shatterRibbon('紅袖破!!');
       }
     } else if (target === 'bell') {
       const bell = this.bellPoint(this.chargePoseTime());
@@ -811,7 +893,8 @@ class NightWatch extends Phaser.Scene {
     }
     const { move, moveAt } = this.script;
     const cue = move === 'bell' ? '引魂鈴'
-      : move === 'ribbon' ? this.ribbonTarget() ? '擊退 ' + this.ribbonHits + '/2 · ' + ((moveAt - this.timeMs) / ribbonSlowFactor / 1000).toFixed(1) + ' 秒' : '紅綢橫掃'
+      // [舊代碼備查 2026-12-03] 舊版子彈時間時顯示「擊退 n/2 · x.x 秒」小字；新版倒數改由畫面上方的大字負責，這裡只在逼近前提示。
+      : move === 'ribbon' ? this.ribbonTarget() ? '' : '紅袖逼近'
       : move === 'charge' ? '破咒 ' + this.bellHits + '/' + this.breakHits + ' · ' + (Math.max(0, moveAt - this.timeMs) / 1000).toFixed(1) + ' 秒'
       : this.boss.seal === 0 ? '魂印 · ' + Math.ceil((this.boss.coreUntil - this.timeMs) / 1000) + ' 秒' : '';
     this.cue.setVisible(!!cue);
@@ -824,7 +907,10 @@ class NightWatch extends Phaser.Scene {
 
   /** 玩家被攻擊打到：先判定格擋，再交給 resolvePlayerHit 算護身符與氣血，最後播回饋。 */
   private damage(amount: number, source: GuardSource) {
-    const guard = guardQuality(this.controls.warding, this.realMs - this.controls.guardPressedAt);
+    // 紅袖擋不乾淨：精準格擋也只算一般格擋（沒有精準加成），傷害由 ribbonTiming.guardFactor 減半。
+    const rawGuard = guardQuality(this.controls.warding, this.realMs - this.controls.guardPressedAt);
+    const guard = source === 'ribbon' && rawGuard === 'perfect' ? 'normal' : rawGuard;
+    const guardFactor = source === 'ribbon' ? ribbonTiming.guardFactor : undefined;
     if (guard !== 'none') {
       const perfect = guard === 'perfect';
       this.guardImpactAt = this.timeMs;
@@ -835,7 +921,6 @@ class NightWatch extends Phaser.Scene {
       const y = sword.y - 151 * s - 115 * c;
       this.guardContact = { x, y, at: this.realMs, source, perfect };
       this.hitStop(guardStop(perfect));
-      if (source === 'ribbon') this.ribbonExit = undefined;
       if (source === 'charge') this.chargeBurstAt = -10000;
       this.stats.guards++;
       this.spirit = Math.min(100, this.spirit + (perfect ? 22 : 10));
@@ -849,12 +934,16 @@ class NightWatch extends Phaser.Scene {
     }
     // [舊代碼備查 2026-12-03] 舊版在這裡直接 this.hitCount++，一般格擋減傷後也算受擊（附錄 A1）。
     // 改由 resolvePlayerHit 決定是否計數，規則集中在 playerHit.ts 並有單元測試。
-    const hit = resolvePlayerHit(amount, guard, this.ward, this.playerHp, this.timeMs);
+    const hit = resolvePlayerHit(amount, guard, this.ward, this.playerHp, this.timeMs, guardFactor);
     if (guard === 'perfect') return;
     if (hit.counted) this.stats.hits++;
     this.playerHp -= hit.taken;
     if (hit.absorbed) this.feedback.number(W * 0.42, H * 0.74, hit.absorbed, 'ward', this.timeMs);
     if (hit.taken) this.feedback.number(W * 0.34, H * 0.78, hit.taken, 'player', this.timeMs);
+    if (guard === 'none' && source === 'ribbon') {
+      this.ribbonFailAt = this.timeMs;
+      this.showAccent('重傷！');
+    }
     if (guard === 'none') {
       this.spark(W / 2, H * 0.72, hit.taken ? 0xf08266 : teal, 230);
       const heavy = amount >= moveTable.charge.damage;
@@ -886,9 +975,19 @@ class NightWatch extends Phaser.Scene {
       this.ribbonHits = 0;
       this.sfx.play('ribbonStart');
     }
-    if (this.script.move === 'ribbon' && !this.ribbonRush && this.script.moveAt - this.timeMs <= rushMs) {
-      this.ribbonRush = true;
-      this.sfx.play('ribbonRush');
+    const ribbonNow = this.ribbonNow();
+    if (ribbonNow?.stage === 'counter') {
+      if (!this.ribbonRush) {
+        this.ribbonRush = true;
+        this.ribbonTickSec = -1;
+        this.sfx.play('ribbonRush');
+      }
+      // 倒數每過一個整數秒響一聲，越接近 0 音越高，給玩家「快來不及了」的提示。
+      const sec = Math.ceil(ribbonNow.realLeftMs / 1000);
+      if (sec !== this.ribbonTickSec) {
+        this.ribbonTickSec = sec;
+        this.sfx.play('ribbonTick', 1 + (ribbonTiming.counterRealMs / 1000 - sec) * 0.25);
+      }
     }
     const due = dueMove(this.script, this.timeMs);
     if (!due) return;
@@ -899,10 +998,9 @@ class NightWatch extends Phaser.Scene {
       this.sfx.play('chargeBurst');
       this.damage(moveTable.charge.damage, 'charge');
     }
-    if (due === 'ribbon') {
-      this.ribbonExit = { ...this.anchor(90, -297), at: this.timeMs };
-      this.showAccent('唰——！');
-    }
+    // [舊代碼備查 2026-12-03] 舊版生效時 this.ribbonExit = {...}; this.showAccent('唰——！');
+    // 新版的生效演出（重傷紅閃或格擋火花）都在 damage() 裡依格擋結果決定。
+    if (due === 'ribbon') this.hideRibbonCountdown();
     if (due === 'lantern') {
       const { x, y } = this.bellPoint(0);
       this.triggerBrideMotion(0.66);
@@ -988,11 +1086,12 @@ class NightWatch extends Phaser.Scene {
       return;
     }
     const inputStep = Math.min(dt, 64);
-    const counterTime = this.script.move === 'ribbon' && this.script.moveAt - this.timeMs <= rushMs;
+    // [舊代碼備查 2026-12-03] const counterTime = this.script.move === 'ribbon' && this.script.moveAt - this.timeMs <= rushMs;
+    const counterTime = this.ribbonNow()?.stage === 'counter';
     const timeScale = this.gesture.active
       ? ULTIMATE_REGISTRY[this.gesture.ultId].bulletTimeScale
       : counterTime
-        ? ribbonSlowFactor
+        ? ribbonTiming.slowFactor
         : 1;
     const step = inputStep * timeScale;
     this.realMs += inputStep;
@@ -1170,15 +1269,30 @@ class NightWatch extends Phaser.Scene {
         fx.lineStyle(2, gold, 0.75 * (1 - spread)).strokeEllipse(bell.x, bell.y, 26 + spread * 100, 18 + spread * 66);
       }
     }
-    if (move === 'ribbon') {
-      drawRibbonStrike(fx, this.anchor(90, -297), this.script.moveAt - this.timeMs, this.timeMs);
-      const counter = this.ribbonTarget();
-      if (counter) drawRibbonCounter(fx, counter, this.script.moveAt - this.timeMs, this.ribbonHits);
-    } else if (this.ribbonExit) {
-      const since = this.timeMs - this.ribbonExit.at;
-      if (since >= 180) this.ribbonExit = undefined;
-      else drawRibbonStrike(fx, this.ribbonExit, -since, this.timeMs);
+    // [舊代碼備查 2026-12-03] 舊版這裡畫 drawRibbonStrike / drawRibbonCounter，生效後再用 ribbonExit 畫 180 ms 的飛出。
+    const ribbonNow = move === 'ribbon' ? this.ribbonNow() : undefined;
+    if (ribbonNow) {
+      const vignette = ribbonNow.stage === 'counter' ? 1 : ribbonNow.stage === 'approach' ? ribbonNow.progress ** 2 * 0.75 : 0;
+      drawRedVignette(fx, vignette, W, H);
+      drawRibbonSleeve(fx, this.anchor(90, -297), ribbonNow.stage, ribbonNow.progress, this.timeMs);
+      const weak = this.ribbonTarget();
+      if (weak) {
+        drawWeakPoint(fx, weak, ribbonNow.realLeftMs / ribbonTiming.counterRealMs, this.ribbonHits,
+          ribbonTiming.breakHits, this.ribbonRadius(), this.realMs);
+        // 倒數用實際時間顯示到小數一位；每過一秒字放大一下再縮回。
+        const left = ribbonNow.realLeftMs / 1000;
+        const beat = 1 - (left % 1);
+        this.ribbonCountdown.setVisible(true).setText(left.toFixed(1))
+          .setScale(1 + Math.max(0, 0.25 - beat) * 1.2)
+          .setColor(left < 0.7 ? '#ff8a8a' : '#ffe9b0');
+        this.ribbonCountdownLabel.setVisible(true).setText('擊破袖口 ' + this.ribbonHits + ' / ' + ribbonTiming.breakHits);
+      } else this.hideRibbonCountdown();
+    } else this.hideRibbonCountdown();
+    if (this.ribbonShatter) {
+      if (this.timeMs - this.ribbonShatter.at >= 520) this.ribbonShatter = undefined;
+      else drawRibbonShatter(fx, this.ribbonShatter, this.timeMs);
     }
+    drawRibbonFailFlash(fx, this.timeMs - this.ribbonFailAt, W, H);
     this.lanternSprite.setTint(this.isWhiteLantern ? 0xcffafe : 0xffffff);
     if (this.orb && this.isWhiteLantern) {
       const r = lanternRadius(this.orb, this.timeMs);

@@ -35,3 +35,23 @@ describe('玩家受擊結算', () => {
     expect(ward.resumeAt).toBe(500 + wardTuning.delayMs);
   });
 });
+
+describe('紅袖：格擋只減半', () => {
+  it('一般格擋：40 只承受 20，不計入受擊', () => {
+    const ward = createWard();
+    ward.energy = 0;
+    expect(resolvePlayerHit(40, 'normal', ward, 100, 500, 0.5)).toEqual({ absorbed: 0, taken: 20, counted: false });
+  });
+
+  it('精準格擋也一樣只減半，不能全擋', () => {
+    const ward = createWard();
+    ward.energy = 0;
+    expect(resolvePlayerHit(40, 'perfect', ward, 100, 500, 0.5)).toEqual({ absorbed: 0, taken: 20, counted: false });
+  });
+
+  it('沒格擋：全額 40，計入受擊', () => {
+    const ward = createWard();
+    ward.energy = 0;
+    expect(resolvePlayerHit(40, 'none', ward, 100, 500, 0.5)).toEqual({ absorbed: 0, taken: 40, counted: true });
+  });
+});

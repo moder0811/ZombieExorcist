@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  beginNextMove, cancelMove, createScript, dueMove, finishMove, moveTable, scriptTiming, sequences, startTurn,
+  beginNextMove, cancelMove, createScript, dueMove, finishMove, moveTable, ribbonCounterGameMs, ribbonStage,
+  ribbonTiming, scriptTiming, sequences, startTurn,
   type BossScript, type Phase,
 } from './bossScript';
 
@@ -69,5 +70,35 @@ describe('鬼新娘出招排程', () => {
     expect(beginNextMove(script, 2, 9999, false)).toBeUndefined();
     expect(dueMove(script, 4000 + scriptTiming.turnMs - 1)).toBeUndefined();
     expect(dueMove(script, 4000 + scriptTiming.turnMs)).toBe('turn');
+  });
+});
+
+describe('紅袖逼近的分段', () => {
+  const total = ribbonTiming.windupMs + ribbonTiming.approachMs + ribbonCounterGameMs;
+
+  it('前搖等於三段加總，傷害為重傷 40', () => {
+    expect(moveTable.ribbon.lead[1]).toBe(total);
+    expect(moveTable.ribbon.lead[2]).toBe(total);
+    expect(moveTable.ribbon.damage).toBe(40);
+    expect(moveTable.ribbon.damage).toBeGreaterThan(moveTable.charge.damage);
+  });
+
+  it('依剩餘時間依序是起手、逼近、子彈時間', () => {
+    expect(ribbonStage(total)?.stage).toBe('windup');
+    expect(ribbonStage(ribbonCounterGameMs + ribbonTiming.approachMs + 1)?.stage).toBe('windup');
+    expect(ribbonStage(ribbonCounterGameMs + ribbonTiming.approachMs)?.stage).toBe('approach');
+    expect(ribbonStage(ribbonCounterGameMs + 1)?.stage).toBe('approach');
+    expect(ribbonStage(ribbonCounterGameMs)?.stage).toBe('counter');
+    expect(ribbonStage(0)).toBeUndefined();
+  });
+
+  it('子彈時間開始時，倒數剩下的實際時間等於設定的 2 秒', () => {
+    expect(ribbonStage(ribbonCounterGameMs)?.realLeftMs).toBe(ribbonTiming.counterRealMs);
+    expect(ribbonStage(ribbonCounterGameMs / 2)?.realLeftMs).toBe(ribbonTiming.counterRealMs / 2);
+  });
+
+  it('逼近進度從 0 走到 1', () => {
+    expect(ribbonStage(ribbonCounterGameMs + ribbonTiming.approachMs)?.progress).toBeCloseTo(0);
+    expect(ribbonStage(ribbonCounterGameMs + 1)?.progress).toBeCloseTo(1, 2);
   });
 });
