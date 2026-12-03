@@ -100,6 +100,7 @@ class NightWatch extends Phaser.Scene {
   private cue!: Phaser.GameObjects.Text;
   private accentAt = -10000;
   private tauntStarted = -10000;
+  private tauntDuration = 1250;
   private aimedHit?: { zone: 'chest' | 'hip'; at: number };
   private recoilUntil = 0;
   private lanternReleaseAt = -1000;
@@ -185,6 +186,7 @@ class NightWatch extends Phaser.Scene {
   }
 
   create() {
+    this.music.preload();
     const room = this.add.image(W / 2, H / 2, 'mortuary');
     room.setScale(Math.max(W / room.width, H / room.height));
     this.add.rectangle(W / 2, H / 2, W, H, 0x041018, 0.16);
@@ -393,7 +395,7 @@ class NightWatch extends Phaser.Scene {
     this.accent.setVisible(false);
     this.feedback.reset();
     this.accentAt = -10000;
-    this.speak('吉時已到……\n你來遲了。');
+    this.tauntStarted = -10000;
     this.aimedHit = undefined;
     this.taunt.setVisible(false);
     this.cue.setVisible(false);
@@ -409,11 +411,12 @@ class NightWatch extends Phaser.Scene {
     this.lanternBurst = this.lanternArrival = undefined;
     this.cameras.main.resetFX();
     this.resume();
+    this.music.startBattle(() => this.speak('吉時已到……\n你來遲了。', 'entry'));
   }
 
   private resume() {
+    if (this.mode === 'pause') this.music.play('battle');
     this.mode = 'fight';
-    this.music.play('battle');
     this.updateButtons(0);
     ui.action.blur();
     showFightHud(true);
@@ -426,7 +429,9 @@ class NightWatch extends Phaser.Scene {
 
   private showPanel(mode: Mode, title: string, description: string, action: string) {
     this.mode = mode;
-    this.music.play(mode === 'pause' ? 'quiet' : 'title');
+    if (mode === 'pause') this.music.pause();
+    if (mode === 'loss') this.music.finish('loss');
+    if (mode === 'title') this.music.play('title');
     this.resetTouch();
     this.updateButtons(0);
     this.input.setDefaultCursor('default');
@@ -840,18 +845,19 @@ class NightWatch extends Phaser.Scene {
     this.aimedHit = zone ? { zone, at: this.timeMs } : undefined;
     if (zone && previous?.zone === zone && this.timeMs - previous.at <= 720
       && this.timeMs - this.tauntStarted >= 4600) {
-      this.speak('你這淫賊！');
+      this.speak('你這淫賊！', 'retort');
     }
   }
 
-  private speak(line: string) {
+  private speak(line: string, voice: 'entry' | 'retort' | 'turn') {
+    this.tauntDuration = Math.max(1250, (this.music.speak(voice) ?? 0) * 1000);
     this.taunt.setText(line);
     this.tauntStarted = this.timeMs;
   }
 
   private drawTaunt() {
     const age = this.timeMs - this.tauntStarted;
-    this.taunt.setVisible(age >= 0 && age < 1250);
+    this.taunt.setVisible(age >= 0 && age < this.tauntDuration);
     if (!this.taunt.visible) return;
     const bounce = Math.sin(Math.min(1, age / 460) * Math.PI * 2) * Math.max(0, 1 - age / 460);
     const rightSide = this.bossSprite.x < W * 0.57;
@@ -1146,6 +1152,7 @@ class NightWatch extends Phaser.Scene {
       const win = this.playerHp > 0;
       if (win) {
         this.defeatAnimating = true;
+        this.music.finish('win');
         this.gesture.active = false;
         this.gestureLabels.forEach((lbl) => lbl.setVisible(false));
         this.controls.reset();
@@ -1181,11 +1188,13 @@ class NightWatch extends Phaser.Scene {
       this.isWhiteLantern = false;
       this.interrupt = undefined;
       startTurn(this.script, this.timeMs);
-      this.speak('既來了，\n就留下喝杯喜酒。');
+      this.music.enterPhaseTwo();
+      this.speak('既來了，\n就留下喝杯喜酒。', 'turn');
       this.lanternReleaseAt = -1000;
       this.sfx.play('phaseTurn');
       this.shake('unveil');
     }
+    if (this.boss.phase === 2 && this.boss.hp <= tuning.maxBossHp * .25) this.music.addPressure();
     this.attack();
     const pose = this.boss.seal > 0 ? 'bride' : 'bride-unveiled';
     const elapsed = this.interrupt?.poseTime ?? (this.script.move === 'charge' ? this.chargePoseTime() : this.timeMs - this.lanternReleaseAt);
