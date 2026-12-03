@@ -11,6 +11,8 @@ type Phase = 1 | 2;
  * - pairChance：每次放燈改成「一紅一白」的機率。一階 0（先讓玩家學會分裂），二階 35%。
  * - shardFlightMs：小燈重新計時的飛行時間（第 3 題乙）。一階 0.9 秒、二階 0.7 秒。
  * - shardStaggerMs：第二盞小燈晚這麼多抵達，兩盞不會同一瞬間撞上，玩家能一盞一盞處理。
+ *   [舊代碼備查 2026-12-04] shardStaggerMs: 120。製作者試玩：「兩個燈籠靠近的時間差最好要有,不然會有種瞬間同時來襲」。
+ *   改 400：射速 185 ms ＋ 移動準心約 300 ms，打完第一盞還來得及瞄第二盞（製作者 2026-12-04 選定）。
  * - shardDamage：每盞小燈 6，兩盞加起來 12，和大燈一樣。
  * - shardScale：小燈大小＝同進度大燈的 0.6 倍。
  * - shardSpread：散開的最大橫向距離（px）。
@@ -19,7 +21,7 @@ type Phase = 1 | 2;
 export const lanternTuning = {
   pairChance: { 1: 0, 2: 0.35 } as Record<Phase, number>,
   shardFlightMs: { 1: 900, 2: 700 } as Record<Phase, number>,
-  shardStaggerMs: 120,
+  shardStaggerMs: 400,
   shardDamage: 6,
   shardScale: 0.6,
   shardSpread: 110,
