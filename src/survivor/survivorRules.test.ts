@@ -26,12 +26,15 @@ describe('移動與房間邊界', () => {
 });
 
 describe('操作', () => {
-  it('浮動搖桿：死區內不動，拉滿 70 px 全速，方向正確', () => {
+  // 2026-12-04 規則改變：全速距離 70 → 40 px（使用者用滑鼠拖曳覺得遲緩）。
+  // [舊代碼備查 2026-12-04] 舊版斷言「拖 40 px 為半速」：(40−10)/(70−10)=0.5；新規則下拖 40 px 已是全速，半速點改為 25 px。
+  it('浮動搖桿：死區內不動，拉滿 40 px 全速，方向正確', () => {
     expect(joystickVector({ x: 0, y: 0 }, { x: 8, y: 0 })).toEqual({ x: 0, y: 0 });
     const full = joystickVector({ x: 100, y: 100 }, { x: 100, y: 300 });
     expect(full.x).toBeCloseTo(0);
     expect(full.y).toBeCloseTo(1);
-    expect(Math.hypot(...Object.values(joystickVector({ x: 0, y: 0 }, { x: 40, y: 0 })))).toBeCloseTo(0.5);
+    expect(Math.hypot(...Object.values(joystickVector({ x: 0, y: 0 }, { x: 25, y: 0 })))).toBeCloseTo(0.5);
+    expect(Math.hypot(...Object.values(joystickVector({ x: 0, y: 0 }, { x: 40, y: 0 })))).toBeCloseTo(1);
   });
 
   it('鍵盤斜走不會比直走快', () => {
