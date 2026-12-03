@@ -118,6 +118,29 @@ export function paradeStage(remaining: number): { stage: ParadeStage; progress: 
   return { stage: 'roar', progress: Math.max(0, 1 - (remaining - summonEnd) / paradeTiming.roarMs), realLeftMs: 0 };
 }
 
+/** 子彈時間結束時目標的「距離」（1 = 剛召喚、越小越近）；顯示大小 = 46 / z。 */
+export const paradeNearZ = 0.2;
+
+/**
+ * 目標的命中半徑，也是外圈光圈的內圈半徑（看到的圈＝打得到的範圍）。
+ * 顯示大小 × 0.4（觸控 × 0.5，手指比滑鼠粗），最小 26 px。
+ */
+export function paradeHitRadius(size: number, touch: boolean) {
+  return Math.max(26, size * (touch ? 0.5 : 0.4));
+}
+
+/**
+ * 漏網目標撞向鏡頭的演出時間（實際毫秒）與扣血時機。
+ * 比喻：像丟過來的枕頭——先看到它越飛越大塞滿視野，「碰」到臉的那一刻才痛；所以扣血放在演出 75% 處，而不是一開始。
+ */
+export const paradeCrash = { durationMs: 340, impactAt: 0.75, growth: 0.82 };
+
+/** 撞向鏡頭演出中某一刻的大小倍率與透明度。age 0–1；大小用 1/(1 − growth·age) 越來越快放大，最後 25% 淡出。 */
+export function paradeCrashFrame(age: number) {
+  const a = Math.min(1, Math.max(0, age));
+  return { scale: 1 / (1 - paradeCrash.growth * a), alpha: a < paradeCrash.impactAt ? 1 : 1 - (a - paradeCrash.impactAt) / (1 - paradeCrash.impactAt) };
+}
+
 export type ParadeKind = 'servant' | 'palanquin';
 /**
  * 六個目標的起點（畫面邊緣）與終點（圍著畫面中央排一圈，彼此不重疊）。1280 × 720 畫面座標。
@@ -146,9 +169,11 @@ export function paradeTargetAt(i: number, stage: ParadeStage, progress: number, 
     const t = Math.min(1, Math.max(0, progress * 1.4 - i * 0.07));
     return { x: from.x + (inner.x - from.x) * t, y: from.y + (inner.y - from.y) * t + sway, size: 46, visible: t > 0 };
   }
-  // 每個目標晚一點出發（i × 4%），抵達時間錯開；z 從 1 線性縮到 0.3，大小 = 46 / z，最後約 150 px。
+  // 每個目標晚一點出發（i × 4%），抵達時間錯開；z 從 1 線性縮到 paradeNearZ，大小 = 46 / z。
+  // [舊代碼備查 2026-12-04] const z = 1 - 0.7 * t; const pull = (1 - z) / 0.7;（z 只縮到 0.3，最後約 150 px）
+  // 製作者試玩：「沒到最接近玩家的視覺中攻擊消失了」。改縮到 0.2（最後約 230 px），貼臉感更強；1/z 讓最後一段放大最快。
   const t = Math.min(1, Math.max(0, (progress - i * 0.04) / (1 - i * 0.04)));
-  const z = 1 - 0.7 * t;
-  const pull = (1 - z) / 0.7;
+  const z = 1 - (1 - paradeNearZ) * t;
+  const pull = (1 - z) / (1 - paradeNearZ);
   return { x: inner.x + (to.x - inner.x) * pull + sway, y: inner.y + (to.y - inner.y) * pull, size: 46 / z, visible: true };
 }

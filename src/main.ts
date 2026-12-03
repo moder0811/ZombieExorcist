@@ -16,7 +16,8 @@ import {
 } from './bellStrike';
 import { LiveBrideRig, liveCastActive, liveBellAnchor } from './liveBrideRig';
 import {
-  createJiggle, createRageMeter, fanService, inChest, paradeLayout, paradeStage, paradeTargetAt, paradeTiming,
+  createJiggle, createRageMeter, fanService, inChest, paradeCrash, paradeCrashFrame, paradeHitRadius, paradeLayout, paradeStage,
+  paradeTargetAt, paradeTiming,
 } from './rageEasterEgg';
 import { createWard, isBroken, stepWard } from './ward';
 import { connectTouchControls } from './touchControls';
@@ -190,6 +191,12 @@ class NightWatch extends Phaser.Scene {
   /** 六個飛行目標的圖層與「是否已射落」。 */
   private paradeSprites: Phaser.GameObjects.Image[] = [];
   private paradeDown: boolean[] = [];
+  /** 畫在目標「上面」的光圈與碎紙（主 fx 圖層在目標下面，圈會被圖蓋住，所以另開一層）。 */
+  private paradeFx!: Phaser.GameObjects.Graphics;
+  /** 射落演出：哪一個、在哪、多大、何時（實際毫秒，不受子彈時間放慢）。 */
+  private paradeBursts: { i: number; x: number; y: number; size: number; at: number }[] = [];
+  /** 漏網目標撞向鏡頭的演出；damage 在撞到那一刻才扣（applied 防止重複扣）。 */
+  private paradeCrashing?: { at: number; items: { i: number; x: number; y: number; size: number }[]; applied: boolean };
   // [舊代碼備查 2026-12-03] private ribbonExit?: { x: number; y: number; at: number };
   // 換掉原因：舊版生效後紅綢會再飛 180 ms 出畫面；新版改成擊破碎片（ribbonShatter）或重傷紅閃（ribbonFailAt）。
   private ribbonShatter?: RibbonShatter;
@@ -288,6 +295,7 @@ class NightWatch extends Phaser.Scene {
     this.soulCore = this.add.image(0, 0, 'soul-core').setVisible(false);
     // 百鬼迎親的六個目標，畫在新娘前面、準心後面。
     this.paradeSprites = paradeLayout.map((t) => this.add.image(0, 0, t.kind === 'servant' ? 'paper-servant' : 'paper-palanquin').setVisible(false));
+    this.paradeFx = this.add.graphics();
     this.sights = this.add.graphics().setDepth(4);
     this.feedback = new HitFeedback(this);
     this.sword = this.add.image(1080, 790, 'sword').setDepth(1).setOrigin(0.73, 0.86).setVisible(false);
@@ -514,6 +522,8 @@ class NightWatch extends Phaser.Scene {
     this.rageFadeAt = -10000;
     this.rageSprite?.setVisible(false);
     this.paradeSprites.forEach((s) => s.setVisible(false));
+    this.paradeBursts = [];
+    this.paradeCrashing = undefined;
     this.soulHitAt = -10000;
     this.lanternBurst = this.lanternArrival = undefined;
     this.cameras.main.resetFX();
@@ -737,13 +747,51 @@ class NightWatch extends Phaser.Scene {
    */
   private drawParade(fx: Phaser.GameObjects.Graphics) {
     const now = this.paradeNow();
+    const top = this.paradeFx.clear();
+    const touch = document.body.classList.contains('screen-controls');
+    const crash = this.paradeCrashing;
+    const crashAge = crash ? (this.realMs - crash.at) / paradeCrash.durationMs : 1;
+    // 撞到那一刻才扣血（放在繪圖裡是因為演出時間用實際毫秒，和這裡的判斷同一個時鐘）。
+    if (crash && !crash.applied && crashAge >= paradeCrash.impactAt) {
+      crash.applied = true;
+      this.paradeImpact(crash.items.length);
+    }
+    if (crash && crashAge >= 1) this.paradeCrashing = undefined;
+    this.paradeBursts = this.paradeBursts.filter((b) => this.realMs - b.at < 520);
     this.paradeSprites.forEach((sprite, i) => {
-      const t = this.paradeTarget(i);
-      if (!t) { sprite.setVisible(false); return; }
       const ratio = sprite.width / sprite.height;
-      sprite.setVisible(true).setPosition(t.x, t.y).setDisplaySize(t.size * ratio, t.size)
-        .setRotation(Math.sin(this.timeMs / 240 + i) * 0.08);
+      const t = this.paradeTarget(i);
+      if (t) {
+        sprite.setVisible(true).setAlpha(1).clearTint().setPosition(t.x, t.y).setDisplaySize(t.size * ratio, t.size)
+          .setRotation(Math.sin(this.timeMs / 240 + i) * 0.08);
+        // 子彈時間的光圈：沿用紅袖弱點圈，外圈隨剩餘時間縮小、青綠轉紅；內圈就是命中範圍。
+        if (now?.stage === 'counter') {
+          drawWeakPoint(top, t, now.realLeftMs / paradeTiming.counterRealMs, 0, 1, paradeHitRadius(t.size, touch), this.realMs);
+        }
+        return;
+      }
+      // 射落：圖往上一彈、放大 35%、染橘後淡出（260 ms），同時噴紙片。
+      const burst = this.paradeBursts.find((b) => b.i === i);
+      const bAge = burst ? (this.realMs - burst.at) / 260 : 1;
+      if (burst && bAge < 1) {
+        const k = 1 + 0.35 * bAge;
+        sprite.setVisible(true).setAlpha(1 - bAge).setTint(0xffb36b).setPosition(burst.x, burst.y - 24 * bAge)
+          .setDisplaySize(burst.size * ratio * k, burst.size * k);
+        return;
+      }
+      // 漏網：往畫面中央撞過來，越後面放大越快，撞到後淡出。
+      const item = crash?.items.find((c) => c.i === i);
+      if (item && crashAge < 1) {
+        const f = paradeCrashFrame(crashAge);
+        const pull = Math.min(1, crashAge * 1.2);
+        sprite.setVisible(true).clearTint().setAlpha(f.alpha)
+          .setPosition(item.x + (W / 2 - item.x) * pull, item.y + (H * 0.55 - item.y) * pull)
+          .setDisplaySize(item.size * ratio * f.scale, item.size * f.scale);
+        return;
+      }
+      sprite.setVisible(false);
     });
+    for (const b of this.paradeBursts) drawRibbonShatter(top, { x: b.x, y: b.y, r: b.size * 0.5, at: b.at }, this.realMs);
     if (!now) return;
     const vignette = now.stage === 'counter' ? 1 : now.stage === 'summon' ? now.progress * 0.6 : 0;
     drawRedVignette(fx, vignette, W, H);
@@ -795,7 +843,7 @@ class NightWatch extends Phaser.Scene {
       const touch = document.body.classList.contains('screen-controls');
       for (let i = 0; i < paradeLayout.length; i++) {
         const t = this.paradeTarget(i);
-        const r = t && Math.max(26, t.size * (touch ? 0.5 : 0.4));
+        const r = t && paradeHitRadius(t.size, touch);
         if (t && r && inEllipse(x, y, t.x, t.y, r, r)) return 'parade';
       }
     }
@@ -1002,6 +1050,8 @@ class NightWatch extends Phaser.Scene {
         if (d < bestD) { bestD = d; best = i; }
       });
       if (best >= 0) {
+        const hit = this.paradeTarget(best)!;
+        this.paradeBursts.push({ i: best, x: hit.x, y: hit.y, size: hit.size, at: this.realMs });
         this.paradeDown[best] = true;
         this.spark(x, y, 0xffb36b, 260);
         this.sfx.play('lanternBreak');
@@ -1106,11 +1156,22 @@ class NightWatch extends Phaser.Scene {
    * 暫定不能格擋（是否經過護身符移交 ME-04），所以不走 damage()，直接扣氣血並播受擊演出。
    */
   private resolveParade() {
-    const misses = this.paradeDown.filter((d) => !d).length;
+    // 子彈時間結束那一刻，漏網的目標正在 progress = 1 的位置；記下來讓它們繼續撞向鏡頭。
+    const missed = paradeLayout.map((_, i) => i).filter((i) => !this.paradeDown[i]);
     this.paradeDown = paradeLayout.map(() => true);
     this.rageFadeAt = this.timeMs;
     this.hideRibbonCountdown();
-    if (misses === 0) return;
+    if (missed.length === 0) return;
+    // [舊代碼備查 2026-12-04] 舊版在這裡立刻扣血、紅閃、震動，目標同時消失——製作者：「沒到最接近玩家的視覺中攻擊消失了」。
+    // 改成先播撞鏡頭演出，撞到那一刻（paradeCrash.impactAt）才呼叫 paradeImpact 扣血。
+    this.paradeCrashing = {
+      at: this.realMs, applied: false,
+      items: missed.map((i) => ({ i, ...paradeTargetAt(i, 'counter', 1, this.timeMs) })),
+    };
+  }
+
+  /** 漏網目標撞到鏡頭：每個扣 paradeTiming.missDamage，紅閃＋震動。 */
+  private paradeImpact(misses: number) {
     const amount = misses * paradeTiming.missDamage;
     this.stats.hits++;
     this.loseHp(amount);

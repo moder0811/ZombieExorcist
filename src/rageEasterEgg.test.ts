@@ -1,8 +1,8 @@
 // EN-01 惹怒計數、彈簧晃動與百鬼迎親時間軸的測試（docs/討論紀錄/20261204_0030_EN-01_胸部惹怒與百鬼迎親.md 第三節）。
 import { describe, expect, it } from 'vitest';
 import {
-  chestZones, createJiggle, createRageMeter, inChest, paradeCounterGameMs, paradeLayout, paradeLead, paradeStage,
-  paradeTargetAt, paradeTiming, rageTuning,
+  chestZones, createJiggle, createRageMeter, inChest, paradeCounterGameMs, paradeCrashFrame, paradeHitRadius, paradeLayout, paradeLead,
+  paradeNearZ, paradeStage, paradeTargetAt, paradeTiming, rageTuning,
 } from './rageEasterEgg';
 
 /** 每 185 ms 打一下（火符射速），回傳每下的結果。 */
@@ -109,5 +109,29 @@ describe('百鬼迎親時間軸', () => {
       expect(p.size).toBeGreaterThan(140);
       expect(Math.abs(p.x - t.to.x)).toBeLessThan(15);
     });
+  });
+});
+
+// 2026-12-04 新增：製作者反映目標「沒到最接近玩家就消失」，補上撞向鏡頭的演出與光圈半徑。
+describe('百鬼迎親：貼臉與撞鏡頭', () => {
+  it('子彈時間結束時目標約 230 px，比初版 150 px 更貼臉', () => {
+    const p = paradeTargetAt(0, 'counter', 1, 0);
+    expect(p.size).toBeCloseTo(46 / paradeNearZ);
+    expect(p.size).toBeGreaterThan(220);
+  });
+
+  it('撞鏡頭：越後面放大越快，撞到（75%）前不透明、結束時完全淡出', () => {
+    const a = paradeCrashFrame(0.25).scale - paradeCrashFrame(0).scale;
+    const b = paradeCrashFrame(0.75).scale - paradeCrashFrame(0.5).scale;
+    expect(b).toBeGreaterThan(a);
+    expect(paradeCrashFrame(0.74).alpha).toBe(1);
+    expect(paradeCrashFrame(1).alpha).toBe(0);
+    expect(paradeCrashFrame(1).scale).toBeGreaterThan(4);
+  });
+
+  it('光圈半徑＝命中半徑：觸控比滑鼠大，最小 26 px', () => {
+    expect(paradeHitRadius(100, false)).toBe(40);
+    expect(paradeHitRadius(100, true)).toBe(50);
+    expect(paradeHitRadius(20, false)).toBe(26);
   });
 });
