@@ -57,9 +57,13 @@ describe('縮圈與精準窗', () => {
     expect(bellStrikeFrame(2, 100)?.ring).toBeCloseTo(0.125);
   });
 
-  it('命中前 165 ms 內才標為精準窗', () => {
-    expect(bellStrikeFrame(1, 166)?.perfect).toBe(false);
-    expect(bellStrikeFrame(1, 165)?.perfect).toBe(true);
+  // [舊代碼備查 2026-12-04] it('命中前 165 ms 內才標為精準窗', () => {
+  //   expect(bellStrikeFrame(1, 166)?.perfect).toBe(false);
+  //   expect(bellStrikeFrame(1, 165)?.perfect).toBe(true);
+  // 2026-12-04 規則變更（製作者同意修改本測試）：精準格擋窗 165 → 250 ms，套用所有招式。原因：製作者希望看到青綠圈再按有餘裕（人眼反應約 0.25 秒）。
+  it('命中前 250 ms 內才標為精準窗', () => {
+    expect(bellStrikeFrame(1, 251)?.perfect).toBe(false);
+    expect(bellStrikeFrame(1, 250)?.perfect).toBe(true);
     expect(bellStrikeFrame(2, 100)?.perfect).toBe(true);
   });
 });
