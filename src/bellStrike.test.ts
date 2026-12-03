@@ -32,11 +32,29 @@ describe('鈴擊分段', () => {
 });
 
 describe('縮圈與精準窗', () => {
-  it('停住時圈最大；下扣中線性縮小，接近命中縮到 0', () => {
-    expect(bellStrikeFrame(1, 800)?.ring).toBe(1);
-    expect(bellStrikeFrame(1, 400)?.ring).toBe(1);
-    expect(bellStrikeFrame(1, 200)?.ring).toBeCloseTo(0.5);
-    expect(bellStrikeFrame(1, 1)?.ring).toBeCloseTo(0.0025);
+  // [舊代碼備查 2026-12-03] 舊規則：停住時圈最大，只在下扣 400 ms 內縮小。
+  // it('停住時圈最大；下扣中線性縮小，接近命中縮到 0', () => {
+  //   expect(bellStrikeFrame(1, 800)?.ring).toBe(1);
+  //   expect(bellStrikeFrame(1, 400)?.ring).toBe(1);
+  //   expect(bellStrikeFrame(1, 200)?.ring).toBeCloseTo(0.5);
+  //   expect(bellStrikeFrame(1, 1)?.ring).toBeCloseTo(0.0025);
+  // });
+  // 改規則原因：製作者實玩「她放下來的時候我就反映來不急了」。停住段圈不動，玩家只能等看到下扣才反應；
+  // 改成從停住一開始就縮，一階可讀倒數 0.4 → 1.1 秒、二階 0.4 → 0.8 秒。製作者 2026-12-03 同意修改本測試。
+  it('一階：抬鈴時圈最大；從停住開始（剩 1,100 ms）線性縮到命中', () => {
+    expect(bellStrikeFrame(1, 1200)?.ring).toBe(1);
+    expect(bellStrikeFrame(1, 1100)?.ring).toBeCloseTo(1);
+    expect(bellStrikeFrame(1, 800)?.ring).toBeCloseTo(800 / 1100);
+    expect(bellStrikeFrame(1, 400)?.ring).toBeCloseTo(400 / 1100);
+    expect(bellStrikeFrame(1, 200)?.ring).toBeCloseTo(200 / 1100);
+    expect(bellStrikeFrame(1, 1)?.ring).toBeCloseTo(0, 2);
+  });
+
+  it('二階：從停住開始（剩 800 ms）線性縮到命中', () => {
+    expect(bellStrikeFrame(2, 900)?.ring).toBe(1);
+    expect(bellStrikeFrame(2, 800)?.ring).toBeCloseTo(1);
+    expect(bellStrikeFrame(2, 400)?.ring).toBeCloseTo(0.5);
+    expect(bellStrikeFrame(2, 100)?.ring).toBeCloseTo(0.125);
   });
 
   it('命中前 165 ms 內才標為精準窗', () => {
