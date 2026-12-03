@@ -30,7 +30,7 @@ export type BellStrikeFrame = {
   raise: number;
   /** 抬鈴 → 下扣終點的進度 0→1，已套緩動（先慢後快，像手往下砸）。 */
   down: number;
-  /** 縮圈大小：1 = 最大，0 = 縮到鈴身（命中）。停住段維持 1，下扣段線性縮小。 */
+  /** 縮圈大小：1 = 最大，0 = 縮到鈴身（命中）。抬鈴段維持 1，從停住開始一路線性縮到命中。 */
   ring: number;
   /** 是否已進入精準格擋窗（命中前 165 ms 內）。 */
   perfect: boolean;
@@ -60,7 +60,10 @@ export function bellStrikeFrame(phase: Phase, remaining: number): BellStrikeFram
     stage,
     raise: smooth(clamp01(elapsed / raiseMs)),
     down: easeIn(downLinear),
-    ring: stage === 'down' ? 1 - downLinear : 1,
+    // [舊代碼備查 2026-12-03] ring: stage === 'down' ? 1 - downLinear : 1,
+    // 換掉原因：停住段圈不動，玩家只能等看到下扣才反應，製作者實玩來不及。改成從停住開始縮：
+    // 圈大小 = 剩餘時間 ÷（停住＋下扣），一階 1,100 ms、二階 800 ms，玩家能看著圈預判命中時間。
+    ring: stage === 'raise' ? 1 : clamp01(remaining / (lead - raiseMs)),
     perfect: remaining <= perfectMs,
   };
 }

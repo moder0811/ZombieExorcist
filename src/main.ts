@@ -1034,12 +1034,13 @@ class NightWatch extends Phaser.Scene {
     const color = frame.perfect ? teal : gold;
     const appear = frame.stage === 'raise' ? frame.raise : 1;
     fx.lineStyle(2, color, 0.55 * appear).strokeCircle(bell.x, bell.y, inner);
-    if (frame.stage === 'down') {
-      fx.lineStyle(frame.perfect ? 5 : 3, color, 0.95).strokeCircle(bell.x, bell.y, radius);
+    // [舊代碼備查 2026-12-03] 舊版停住段畫「輕輕呼吸的淡金大圈」（透明度 0.35 + 0.15 × sin(t/90)），只有下扣段才畫實線縮圈。
+    // 換掉原因：縮圈改成從停住就開始縮（bellStrike.ts），停住段也要是清楚的實線，玩家才看得出它在倒數。
+    // 抬鈴段圈還沒開始縮，維持細線淡入；停住與下扣都畫實線，下扣段再加粗，提示「快到了」。
+    if (frame.stage === 'raise') {
+      fx.lineStyle(2, gold, 0.6 * appear).strokeCircle(bell.x, bell.y, radius);
     } else {
-      // 停住段：大圈輕輕呼吸，表示「快來了」但還沒開始縮。
-      const breathe = 0.35 + 0.15 * Math.sin(this.timeMs / 90);
-      fx.lineStyle(2, gold, breathe * appear).strokeCircle(bell.x, bell.y, radius);
+      fx.lineStyle(frame.perfect ? 5 : frame.stage === 'down' ? 3.5 : 2.5, color, 0.95).strokeCircle(bell.x, bell.y, radius);
     }
   }
 
