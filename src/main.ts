@@ -44,6 +44,7 @@ import {
   type FlyingTalisman,
   type TalismanElement,
 } from './talismanFx';
+import { createCandleFlicker, ensureGlowTexture, lanternSpots, type CandleFlicker } from './candleLight';
 import {
   advanceGestureAt,
   createIdleGestureState,
@@ -102,6 +103,9 @@ class NightWatch extends Phaser.Scene {
   private liveRigs: LiveBrideRig[] = [];
   private bossSprite!: Phaser.GameObjects.Image;
   private lightGfx!: Phaser.GameObjects.Graphics;
+  /** 兩盞燈籠的燭光：外層大光暈、內層燈芯熱點，各自一個亮度產生器（src/candleLight.ts）。 */
+  private candles: { outer: Phaser.GameObjects.Image; core: Phaser.GameObjects.Image; flicker: CandleFlicker }[] = [];
+  private lightLastT = 0;
   private fx!: Phaser.GameObjects.Graphics;
   private feedback!: HitFeedback;
   private accent!: Phaser.GameObjects.Text;
@@ -233,6 +237,13 @@ class NightWatch extends Phaser.Scene {
     this.add.rectangle(W / 2, H / 2, W, H, 0x041018, 0.16);
     this.add.ellipse(652, 593, 258, 34, 0x000000, 0.52);
     this.lightGfx = this.add.graphics().setBlendMode(Phaser.BlendModes.ADD);
+    // 燭光改用柔邊漸層貼圖疊加（ADD 混色 = 顏色相加，越疊越亮，像光），位置對準背景圖上的燈籠。
+    const glow = ensureGlowTexture(this.textures);
+    this.candles = lanternSpots.map((spot, i) => ({
+      outer: this.add.image(spot.x, spot.y, glow).setBlendMode(Phaser.BlendModes.ADD),
+      core: this.add.image(spot.x, spot.y, glow).setBlendMode(Phaser.BlendModes.ADD),
+      flicker: createCandleFlicker(1009 + i * 7919),
+    }));
     if (this.textures.exists('bride') && this.textures.exists('bride-unveiled')) {
       bakeBrideMotion(this.textures);
       if (this.game.renderer.type !== Phaser.WEBGL) bakeBellCast(this.textures);
@@ -1442,14 +1453,27 @@ class NightWatch extends Phaser.Scene {
     });
   }
 
+  /** 畫靈堂的環境光：兩盞燈籠的燭光，以及新娘身後的氣場。 */
   private drawMortuaryLights(t: number) {
     const lg = this.lightGfx.clear();
     const flicker = 0.85 + Math.sin(t * 3.7) * 0.08 + Math.sin(t * 8.3) * 0.07;
     const isP2 = this.boss.phase === 2;
     const lanternColor = isP2 ? 0xd946ef : 0xffb347;
-    for (const lx of [175, 1105]) {
-      lg.fillStyle(lanternColor, 0.10 * flicker).fillCircle(lx, 215, 130 * flicker);
-      lg.fillStyle(0xffe2a2, 0.15 * flicker).fillCircle(lx, 215, 52 * flicker);
+    // [舊代碼備查 2026-12-03] for (const lx of [175, 1105]) {
+    //   lg.fillStyle(lanternColor, 0.10 * flicker).fillCircle(lx, 215, 130 * flicker);
+    //   lg.fillStyle(0xffe2a2, 0.15 * flicker).fillCircle(lx, 215, 52 * flicker);
+    // }
+    // 換掉原因：製作者反映燭光很假。實跑截圖查到三個問題：光暈在 x 175／1105，偏離背景燈籠（x 55／1226）約 120 px，
+    // 變成柱子上兩片灰圓；fillCircle 是硬邊圓；兩條正弦波週期固定、左右同步，像呼吸燈。
+    // 新寫法：柔邊漸層貼圖對準燈籠，亮度用 createCandleFlicker（不規則晃動＋偶發被風吹暗），兩盞各用不同種子。
+    const dt = this.lightLastT ? (t - this.lightLastT) * 1000 : 16;
+    this.lightLastT = t;
+    for (const c of this.candles) {
+      const k = c.flicker.step(dt);
+      // 外層：暖色大光暈，半徑與亮度都跟著晃；內層：燈芯熱點，小幅位移模擬火焰左右擺。
+      c.outer.setTint(lanternColor).setAlpha(0.32 * k).setDisplaySize(330 * (0.94 + 0.06 * k), 330 * (0.94 + 0.06 * k));
+      c.core.setTint(isP2 ? 0xf5d0fe : 0xffd9a0).setAlpha(0.45 * k).setDisplaySize(120 * k, 135 * k)
+        .setX(c.outer.x + (k - 0.95) * 6);
     }
     if (this.mode === 'fight') {
       const auraColor = this.script.move === 'charge' ? 0xd946ef : isP2 ? 0xef4444 : teal;
