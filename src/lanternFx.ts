@@ -6,7 +6,7 @@ import { guardStop, type GuardContact } from './guardContact';
  * 魂燈的飛行資料。toX（2026-12-04 新增，EN-02）：落點的 x，不給就是畫面正中央。
  * 一紅一白同時飛時各偏一邊，才不會在最後疊成一團分不出來。
  */
-export type Orb = { x: number; y: number; born: number; duration: number; fromX: number; fromY: number; toX?: number };
+export type Orb = { x: number; y: number; born: number; duration: number; fromX: number; fromY: number; toX?: number; orbitSide?: -1 | 1 };
 export type Burst = { x: number; y: number; at: number };
 
 const gold = 0xffcf7a;
@@ -28,10 +28,13 @@ export function lanternRadiusAt(progress: number) {
 /** 魂燈從鈴口飛向畫面下方中央（width/2, height*0.66）的位置，前段等速、後段加速。 */
 export function lanternPath(orb: Orb, progress: number, width: number, height: number) {
   const distance = 0.7 * progress + 0.3 * progress ** 3;
+  // 交旋幅度在起終點歸零，兩燈交叉時用高度差保留辨認空間。
+  const orbit = (orb.orbitSide ?? 0) * Math.sin(Math.PI * progress);
+  const angle = 2 * Math.PI * progress;
   return {
     // [舊代碼備查 2026-12-04] x: orb.fromX + (width / 2 - orb.fromX) * distance,（落點固定在正中央）
-    x: orb.fromX + ((orb.toX ?? width / 2) - orb.fromX) * distance,
-    y: orb.fromY + (height * 0.66 - orb.fromY) * distance ** 1.16,
+    x: orb.fromX + ((orb.toX ?? width / 2) - orb.fromX) * distance + orbit * 165 * Math.cos(angle),
+    y: orb.fromY + (height * 0.66 - orb.fromY) * distance ** 1.16 + orbit * 105 * Math.sin(angle),
   };
 }
 

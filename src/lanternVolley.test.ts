@@ -1,14 +1,30 @@
 // EN-02 分裂燈與一紅一白的測試。
 import { describe, expect, it } from 'vitest';
-import { lanternRadiusAt } from './lanternFx';
+import { lanternPath, lanternRadiusAt } from './lanternFx';
 import { moveTable } from './bossScript';
-import { lanternTuning, rollVolley, shardLocal, shardPath, shardRadius, splitLantern } from './lanternVolley';
+import { createLanternVolley, lanternTuning, shardLocal, shardPath, shardRadius, splitLantern } from './lanternVolley';
 
 describe('一紅一白', () => {
-  it('一階永遠單盞；二階骰到 < 35% 才出一紅一白', () => {
-    expect(rollVolley(1, () => 0)).toBe('single');
-    expect(rollVolley(2, () => 0.34)).toBe('pair');
-    expect(rollVolley(2, () => 0.35)).toBe('single');
+  it('一階單盞；二階固定雙燈同時出發、白燈晚 320 ms 抵達', () => {
+    expect(createLanternVolley(640, 160, 1, 1000, 1280).white).toBeUndefined();
+    const { red, white } = createLanternVolley(640, 160, 2, 1000, 1280);
+    expect(red.duration).toBe(1450);
+    expect(white?.born).toBe(red.born);
+    expect(white?.duration).toBe(1770);
+  });
+
+  it('雙燈會交換左右位置，交會時仍留有至少 80 px 的辨認空間', () => {
+    for (const x of [550, 640, 750]) {
+      const { red, white } = createLanternVolley(x, 160, 2, 0, 1280);
+      let crossed = false;
+      for (let ms = 0; ms <= red.duration; ms += 5) {
+        const r = lanternPath(red, ms / red.duration, 1280, 720);
+        const w = lanternPath(white!, ms / white!.duration, 1280, 720);
+        crossed ||= r.x > w.x;
+        expect(Math.hypot(r.x - w.x, r.y - w.y)).toBeGreaterThan(80);
+      }
+      expect(crossed).toBe(true);
+    }
   });
 });
 

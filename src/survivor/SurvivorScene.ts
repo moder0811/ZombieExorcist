@@ -6,7 +6,7 @@
 // 測試用切換：[1][2][3] 或點右上角標籤，切換紅線選法（走近優先／對照組自動／按鈕鎖定）；[R] 重來。
 import Phaser from 'phaser';
 import {
-  atExit, createZombie, hopHeight, joystickVector, keyboardVector, lineModes, ambushSpots, moveInRoom, nearestKnot, pickTarget, room,
+  atExit, coffinExit, createZombie, hopHeight, joystickVector, keyboardVector, lineModes, moveInRoom, nearestKnot, pickTarget, room,
   stepZombie, survivorTuning as T, type LineMode, type Target, type Vec, type Zombie,
 } from './survivorRules';
 import { facingOf, jiangshiFrame, taoistFrame, type Facing } from './survivorAnim';
@@ -57,6 +57,8 @@ export class SurvivorScene extends Phaser.Scene {
   private hurtAt = -10000;
   private hits = 0;
   private zombies: Zombie[] = [];
+  private coffinGraphics: Phaser.GameObjects.Graphics[] = [];
+  private awakenings: { coffin: number; opensAt: number; zombie: Zombie }[] = [];
   private nextId = 1;
   private spawnAt = 0;
   private talismans: Talisman[] = [];
@@ -98,7 +100,7 @@ export class SurvivorScene extends Phaser.Scene {
     this.top = this.add.graphics().setDepth(5000);
     this.ui = this.add.graphics().setDepth(10000);
     // 角色與棺材依腳底 y 設 depth（下面的蓋住上面的）。棺材各自一個 Graphics，才能插在角色之間排序。
-    room.obstacles.forEach((o) => this.drawCoffin(this.add.graphics().setDepth(o.y + o.h), o));
+    this.coffinGraphics = room.obstacles.map((o) => this.add.graphics().setDepth(o.y + o.h));
     this.useSprites = this.textures.exists('px-taoist') && this.textures.exists('px-jiangshi');
     if (this.useSprites) {
       // 鄰近取樣：放大時不做模糊內插，像素維持方塊（只對這兩張圖設定，不影響文字）。
@@ -164,6 +166,7 @@ export class SurvivorScene extends Phaser.Scene {
     this.hurtAt = -10000;
     this.hits = 0;
     this.zombies = [];
+    this.awakenings = [];
     this.zombieSprites.forEach((s) => s.destroy());
     this.zombieSprites.clear();
     this.talismans = [];
@@ -204,25 +207,26 @@ export class SurvivorScene extends Phaser.Scene {
     if (this.lineButtonVisible()) this.lockedUntil = this.now + T.lineLockMs;
   }
 
-  /**
-   * 斷結伏兵：在玩家周圍冒出 ambush.count 隻（docs/25 殭屍壓力第 1 題 C）。不受同屏上限限制。
-   * 第一隻的方向依斷的是第幾個結轉一下，三次伏兵的缺口不會都在同一邊。
-   * 出生處畫一圈紫色煙圈當預告；殭屍先休息 restMs 才第一次蹲，這段就是玩家看清楚、選缺口的時間。
-   */
+  /** 斷結時讓三具棺材依序打開，各出一隻伏兵。 */
   private ambush(knotIndex: number) {
-    const spots = ambushSpots(this.player, T.ambush.count, T.ambush.radius, knotIndex * 1.1 + 0.4);
-    for (const p of spots) {
-      this.zombies.push(createZombie(this.nextId++, p, this.now));
-      this.rings.push({ x: p.x, y: p.y - 20, at: this.now, color: 0xb070ff });
-    }
+    room.obstacles.forEach((_, i) => this.queueCoffin((knotIndex + i) % room.obstacles.length, i * T.coffinStaggerMs));
   }
 
-  /** 在離玩家最遠的出生點生一隻，避免貼臉生怪。 */
+  /** 一般補怪優先使用空閒且離玩家遠的棺材。 */
   private spawn(offsetMs = 0) {
-    const spot = [...room.spawns].sort((a, b) =>
-      Math.hypot(b.x - this.player.x, b.y - this.player.y) - Math.hypot(a.x - this.player.x, a.y - this.player.y))[this.zombies.length % 2];
-    this.zombies.push(createZombie(this.nextId++, spot, this.now, offsetMs));
-    this.rings.push({ x: spot.x, y: spot.y, at: this.now, color: 0x7fd6a8 });
+    const choices = room.obstacles.map((coffin, i) => {
+      const exit = coffinExit(coffin);
+      return { i, distance: Math.hypot(exit.x - this.player.x, exit.y - this.player.y) };
+    }).sort((a, b) => b.distance - a.distance);
+    const available = choices.find(({ i }) => !this.awakenings.some((entry) => entry.coffin === i));
+    this.queueCoffin((available ?? choices[0]).i, offsetMs);
+  }
+
+  private queueCoffin(coffin: number, delayMs: number) {
+    const opensAt = this.awakenings.reduce((soonest, entry) =>
+      entry.coffin === coffin ? Math.max(soonest, entry.opensAt + T.coffinRiseMs + T.coffinStaggerMs) : soonest, this.now + delayMs);
+    const zombie = createZombie(this.nextId++, coffinExit(room.obstacles[coffin]), opensAt + T.coffinRiseMs);
+    this.awakenings.push({ coffin, opensAt, zombie });
   }
 
   update(_time: number, deltaMs: number) {
@@ -255,6 +259,12 @@ export class SurvivorScene extends Phaser.Scene {
     const step = (T.playerSpeed * dt) / 1000;
     this.player = moveInRoom(this.player, { x: v.x * step, y: v.y * step }, T.playerRadius);
 
+    this.awakenings = this.awakenings.filter(({ opensAt, zombie }) => {
+      if (this.now < opensAt + T.coffinRiseMs) return true;
+      zombie.phaseAt = this.now;
+      this.zombies.push(zombie);
+      return false;
+    });
     for (const z of this.zombies) {
       if (stepZombie(z, this.player, this.now) === 'landed') {
         this.rings.push({ x: z.pos.x, y: z.pos.y, at: this.now, color: 0xd9f99d });
@@ -265,7 +275,7 @@ export class SurvivorScene extends Phaser.Scene {
 
     if (this.now >= this.spawnAt) {
       this.spawnAt = this.now + T.spawnEveryMs;
-      if (this.zombies.length < T.maxZombies) this.spawn();
+      if (this.zombies.length + this.awakenings.length < T.maxZombies) this.spawn();
     }
 
     if (this.now >= this.nextFire) {
@@ -349,6 +359,15 @@ export class SurvivorScene extends Phaser.Scene {
     const ui = this.ui.clear();
     const fx = this.top.clear();
     this.drawRoom(g);
+    room.obstacles.forEach((coffin, i) => {
+      const entry = this.awakenings.find((item) => item.coffin === i && this.now >= item.opensAt);
+      const progress = entry ? (this.now - entry.opensAt) / T.coffinRiseMs : 0;
+      this.drawCoffin(this.coffinGraphics[i].clear(), coffin, Math.sin(Math.PI * progress) ** 0.65);
+      if (!entry || progress < 0.18) return;
+      const rise = (progress - 0.18) / 0.82;
+      const y = Phaser.Math.Linear(coffin.y + coffin.h * 0.55, entry.zombie.pos.y, rise) - Math.sin(Math.PI * rise) * 29;
+      this.drawZombie(this.coffinGraphics[i], entry.zombie, { y, opacity: Math.min(1, rise * 3), depth: coffin.y + coffin.h + 1 });
+    });
     // [舊代碼備查 2026-12-04] 舊版把玩家、殭屍、棺材依 y 排序後全畫進同一個 Graphics。
     // 換成像素圖後，圖片和 Graphics 是不同物件，改用 depth = 腳底 y 讓 Phaser 排前後；棺材在 create() 各自一層。
     this.drawPlayer(g);
@@ -424,11 +443,14 @@ export class SurvivorScene extends Phaser.Scene {
   }
 
   /** 棺材：上面（亮）＋正面（暗），做出厚度。 */
-  private drawCoffin(g: Phaser.GameObjects.Graphics, o: { x: number; y: number; w: number; h: number }) {
+  private drawCoffin(g: Phaser.GameObjects.Graphics, o: { x: number; y: number; w: number; h: number }, open: number) {
     g.fillStyle(0x000000, 0.3).fillEllipse(o.x + o.w / 2, o.y + o.h + 4, o.w * 1.1, 18);
     g.fillStyle(0x3a1d16, 1).fillRect(o.x, o.y + o.h - 22, o.w, 22);
-    g.fillStyle(0x5a2d20, 1).fillRect(o.x, o.y - 6, o.w, o.h - 16);
-    g.lineStyle(2, 0x8a5a2b, 1).strokeRect(o.x, o.y - 6, o.w, o.h - 16);
+    g.fillStyle(0x15101b, 1).fillRect(o.x, o.y - 6, o.w, o.h - 16);
+    g.fillStyle(0x8f64c6, open * 0.48).fillRect(o.x + 8, o.y + 4, o.w - 16, o.h - 28);
+    const lidY = o.y - 6 - Math.round(open * 28);
+    g.fillStyle(0x5a2d20, 1).fillRect(o.x, lidY, o.w, o.h - 16);
+    g.lineStyle(2, 0x8a5a2b, 1).strokeRect(o.x, lidY, o.w, o.h - 16);
   }
 
   /** 道士色塊：青色衣襬、黑帽。受擊後無敵期間閃爍。 */
@@ -459,13 +481,13 @@ export class SurvivorScene extends Phaser.Scene {
    * 跳屍色塊：灰綠身體、平伸雙手、高帽。
    * 三種狀態一眼分得出：休息（站直）、蹲（壓扁＋黃框閃，這是起跳預告）、空中（升高、影子變小、落點畫紅圈）。
    */
-  private drawZombie(g: Phaser.GameObjects.Graphics, z: Zombie) {
+  private drawZombie(g: Phaser.GameObjects.Graphics, z: Zombie, rising?: { y: number; opacity: number; depth: number }) {
     const h = hopHeight(z, this.now);
     const crouch = z.phase === 'crouch';
     const { x } = z.pos;
-    const y = z.pos.y - h;
+    const y = rising?.y ?? z.pos.y - h;
     const shadow = 1 - h / (T.hop.height * 1.6);
-    g.fillStyle(0x000000, 0.35).fillEllipse(z.pos.x, z.pos.y + 2, 36 * shadow, 12 * shadow);
+    if (!rising) g.fillStyle(0x000000, 0.35).fillEllipse(z.pos.x, z.pos.y + 2, 36 * shadow, 12 * shadow);
     if (z.phase === 'air') g.lineStyle(2, 0xff6b5b, 0.8).strokeEllipse(z.to.x, z.to.y + 2, 52, 22);
     if (this.useSprites) {
       let sprite = this.zombieSprites.get(z.id);
@@ -480,16 +502,17 @@ export class SurvivorScene extends Phaser.Scene {
       const f = jiangshiFrame(z, this.now);
       if (f.sheet === 'hop' && this.textures.exists('px-jiangshi-hop')) sprite.setTexture('px-jiangshi-hop', f.frame);
       else sprite.setTexture('px-jiangshi');
-      sprite.setPosition(x, y).setDepth(z.pos.y).setScale(2).setFlipX(this.player.x < x);
+      sprite.setPosition(x, y).setDepth(rising?.depth ?? z.pos.y).setAlpha(rising?.opacity ?? 1).setScale(2).setFlipX(this.player.x < x);
       if (flash) sprite.setTint(0xffe066); else sprite.clearTint();
       if (z.hp < T.zombieHp) this.top.fillStyle(0xffe08a, 1).fillRect(x - 15, y - 100, 30 * (z.hp / T.zombieHp), 4);
       return;
     }
     const bodyH = crouch ? 30 : 42;
-    g.fillStyle(0x6f8f7a, 1).fillRect(x - 15, y - bodyH, 30, bodyH);
-    g.fillStyle(0x4c6655, 1).fillRect(x - 15, y - 10, 30, 10);
-    g.fillStyle(0x9fc3a8, 1).fillRect(x - 28, y - bodyH + 8, 56, 7);
-    g.fillStyle(0x23201d, 1).fillRect(x - 9, y - bodyH - 16, 18, 16);
+    const alpha = rising?.opacity ?? 1;
+    g.fillStyle(0x6f8f7a, alpha).fillRect(x - 15, y - bodyH, 30, bodyH);
+    g.fillStyle(0x4c6655, alpha).fillRect(x - 15, y - 10, 30, 10);
+    g.fillStyle(0x9fc3a8, alpha).fillRect(x - 28, y - bodyH + 8, 56, 7);
+    g.fillStyle(0x23201d, alpha).fillRect(x - 9, y - bodyH - 16, 18, 16);
     if (crouch && Math.floor(this.now / 60) % 2 === 0) g.lineStyle(3, 0xffe066, 1).strokeRect(x - 18, y - bodyH - 18, 36, bodyH + 20);
     if (z.hp < T.zombieHp) g.fillStyle(0xffe08a, 1).fillRect(x - 15, y - bodyH - 24, 30 * (z.hp / T.zombieHp), 4);
   }

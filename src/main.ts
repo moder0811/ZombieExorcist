@@ -43,7 +43,7 @@ import { PlayerInput } from './playerInput';
 import { refreshHud, settlementText, showFightHud, showPanelText, ui } from './hud';
 import { countInterrupt, freshStats } from './settlement';
 import { drawChargeRing, drawLantern, drawLanternBurst, lanternPath, lanternRadius, type Burst, type Orb } from './lanternFx';
-import { lanternTuning, rollVolley, shardLocal, shardPath, shardRadius, splitLantern, type Shard } from './lanternVolley';
+import { createLanternVolley, lanternTuning, shardLocal, shardPath, shardRadius, splitLantern, type Shard } from './lanternVolley';
 import { Sfx } from './sfx';
 import {
   drawElementalBursts,
@@ -202,7 +202,7 @@ class NightWatch extends Phaser.Scene {
   private rageSprite?: Phaser.GameObjects.Image;
   /** 怒喝立繪淡出的起點（百鬼迎親結束時記錄）。 */
   private rageFadeAt = -10000;
-  /** 六個飛行目標的圖層與「是否已射落」。 */
+  /** 飛行目標的圖層與「是否已射落」。 */
   private paradeSprites: Phaser.GameObjects.Image[] = [];
   private paradeDown: boolean[] = [];
   /** 畫在目標「上面」的光圈與碎紙（主 fx 圖層在目標下面，圈會被圖蓋住，所以另開一層）。 */
@@ -251,7 +251,6 @@ class NightWatch extends Phaser.Scene {
   private ultExplosion?: UltimateExplosionFx;
   private isWhiteLantern = false;
   private lanternToggle = 0;
-  private secondOrb?: Orb;
   /** EN-02：一紅一白時的白燈（紅燈仍是 orb）。射中會反咒、不消失；擋住額外回咒力。 */
   private whiteOrb?: Orb;
   private whiteSprite!: Phaser.GameObjects.Image;
@@ -333,7 +332,7 @@ class NightWatch extends Phaser.Scene {
     this.whiteSprite = this.add.image(0, 0, this.textures.exists('lantern-white') ? 'lantern-white' : 'lantern').setOrigin(0.5, 0.5).setVisible(false);
     this.shardSprites = [0, 1].map(() => this.add.image(0, 0, 'lantern').setOrigin(0.5, 0.43).setVisible(false));
     this.soulCore = this.add.image(0, 0, 'soul-core').setVisible(false);
-    // 百鬼迎親的六個目標，畫在新娘前面、準心後面。
+    // 百鬼迎親的目標畫在新娘前面、準心後面。
     this.paradeSprites = paradeLayout.map((t) => this.add.image(0, 0, t.kind === 'servant' ? 'paper-servant' : 'paper-palanquin').setVisible(false));
     this.paradeFx = this.add.graphics();
     this.sights = this.add.graphics().setDepth(4);
@@ -527,7 +526,6 @@ class NightWatch extends Phaser.Scene {
     this.ultExplosion = undefined;
     this.isWhiteLantern = false;
     this.lanternToggle = 0;
-    this.secondOrb = undefined;
     this.whiteOrb = this.whiteArrival = undefined;
     this.whitePunished = false;
     this.shards = [];
@@ -823,7 +821,7 @@ class NightWatch extends Phaser.Scene {
         if (!this.paradeDown[i] && paradeFlight(i, now.progress).arrived) this.paradeCrashIn(i);
       });
       // 全部離場（射落或撞完）就提早收招，不空等慢動作。
-      if (this.paradeDown.every(Boolean)) this.script.moveAt = this.timeMs;
+      if (this.paradeDown.every(Boolean) && this.paradeCrashes.length === 0) this.script.moveAt = this.timeMs;
     }
     // 撞到那一刻才扣血（放在繪圖裡是因為演出時間用實際毫秒，和這裡的判斷同一個時鐘）。
     for (const c of this.paradeCrashes) {
@@ -1688,25 +1686,17 @@ class NightWatch extends Phaser.Scene {
       this.triggerBrideMotion(0.66);
       this.lanternToggle++;
       // [舊代碼備查 2026-12-04] this.isWhiteLantern = phase === 2 && this.lanternToggle % 2 === 0;
-      // 舊版二階紅白輪流、白燈單獨出現。EN-02 改成：每盞紅燈射中都會分裂；二階 35% 機率一紅一白同時飛，白燈不再單獨出現。
       this.isWhiteLantern = false;
       this.whiteLanternPunished = false;
-      const volley = rollVolley(phase);
-      this.showAccent(volley === 'pair' ? '一紅一白・白燈勿射!' : '叮鈴——');
-      if (volley === 'pair' && !this.hintWhiteShown) {
+      const volley = createLanternVolley(x, y, phase, this.timeMs, W);
+      this.showAccent(volley.white ? '紅白雙燈・白燈勿射！' : '叮鈴——');
+      if (volley.white && !this.hintWhiteShown) {
         this.hintWhiteShown = true;
         this.spawnComicSfx(x, y - 48, '白燈勿射・橫劍格擋!', '#e0f2fe', -5, 24);
       }
-      // 一紅一白時各偏一邊落下（紅左白右），最後衝到臉上時不會疊成一團；白燈晚 160 ms 到，兩盞不同時撞。
-      this.orb = { x, y, fromX: x, fromY: y, born: this.timeMs, duration: scriptTiming.lanternFlightMs[phase],
-        toX: volley === 'pair' ? W / 2 - 110 : undefined };
+      this.orb = volley.red;
       this.whitePunished = false;
-      this.whiteOrb = volley === 'pair'
-        ? { x: x + 90, y: y - 10, fromX: x + 90, fromY: y - 10, born: this.timeMs, duration: scriptTiming.lanternFlightMs[phase] + 160, toX: W / 2 + 120 }
-        : undefined;
-      if (phase === 2 && this.boss.hp <= tuning.maxBossHp * 0.25) {
-        this.secondOrb = { x: x + 70, y: y - 16, fromX: x + 70, fromY: y - 16, born: this.timeMs, duration: scriptTiming.lanternFlightMs[phase] + 180 };
-      }
+      this.whiteOrb = volley.white;
       this.sfx.play('lanternRelease');
     }
     if (due === 'bell') {
@@ -1813,17 +1803,6 @@ class NightWatch extends Phaser.Scene {
         this.shards.splice(i, 1);
         this.lastContactKind = 'shard';
         this.damage(lanternTuning.shardDamage, 'lantern');
-      }
-    }
-    if (this.secondOrb) {
-      const sOrb = this.secondOrb;
-      const t2 = Math.min(1, (this.timeMs - sOrb.born) / sOrb.duration);
-      const path2 = lanternPath(sOrb, t2, W, H);
-      sOrb.x = W - path2.x;
-      sOrb.y = path2.y;
-      if (t2 === 1) {
-        this.secondOrb = undefined;
-        this.damage(moveTable.lantern.damage, 'lantern');
       }
     }
     if (this.boss.phase === 2) {
@@ -1964,7 +1943,6 @@ class NightWatch extends Phaser.Scene {
     if (this.boss.phase === 1 && this.boss.hp <= tuning.maxBossHp / 2 && this.script.move === 'idle') {
       this.boss.phase = 2;
       this.orb = undefined;
-      this.secondOrb = undefined;
       this.whiteOrb = undefined;
       this.shards = [];
       this.isWhiteLantern = false;
@@ -2162,11 +2140,6 @@ class NightWatch extends Phaser.Scene {
     if (this.orb && this.isWhiteLantern) {
       const r = lanternRadius(this.orb, this.timeMs);
       fx.lineStyle(3, 0xe0f2fe, 0.9).strokeCircle(this.orb.x, this.orb.y, r * 1.15);
-    }
-    if (this.secondOrb) {
-      const r2 = lanternRadius(this.secondOrb, this.timeMs);
-      fx.fillStyle(0xe0f2fe, 0.72).fillCircle(this.secondOrb.x, this.secondOrb.y, r2 * 0.7);
-      fx.lineStyle(2.5, 0xbae6fd, 0.92).strokeCircle(this.secondOrb.x, this.secondOrb.y, r2 * 1.15);
     }
     if (this.timeMs < this.windMarkedUntil) {
       fx.lineStyle(2, 0x34d399, 0.65).strokeEllipse(this.bossSprite.x, this.bossSprite.y - 240, 140, 46);

@@ -105,7 +105,7 @@ export function createJiggle(omega = 16, zeta = 0.16, maxOffset = 14) {
  * 怒喝 roarMs → 召喚 summonMs（隊伍出現在畫面邊緣）→ 子彈時間（實際 counterRealMs、遊戲速度 slowFactor）。
  * 子彈時間結束時還沒射落的目標，每個扣 missDamage 氣血。
  */
-export const paradeTiming = { roarMs: 900, summonMs: 500, counterRealMs: 2500, slowFactor: 0.25, missDamage: 8 };
+export const paradeTiming = { roarMs: 900, summonMs: 500, counterRealMs: 3300, slowFactor: 0.25, missDamage: 8 };
 export const paradeCounterGameMs = paradeTiming.counterRealMs * paradeTiming.slowFactor;
 export const paradeLead = paradeTiming.roarMs + paradeTiming.summonMs + paradeCounterGameMs;
 
@@ -148,10 +148,9 @@ export function paradeCrashFrame(age: number) {
 /**
  * 逐一來襲的排程（實際毫秒，從子彈時間開始算）。2026-12-04 製作者試玩：「打倒兩個，剩下的三個都一口氣飛過了」，
  * 要求「個別飛過來的要有時間差，這樣才能一一打倒」。
- * 比喻：像打地鼠一隻一隻冒出來，而不是六隻同時——每個目標各自飛 flightMs，抵達時間每隔 gapMs 一個。
- * 第 1 個 firstArriveMs 抵達，第 6 個 = 800 + 5 × 340 = 2,500，剛好在子彈時間結束時抵達。
+ * 四個目標各自飛 flightMs，抵達時間每隔 gapMs 一個。最後一次撞擊演出在子彈時間結束前播完。
  */
-export const paradeSchedule = { firstArriveMs: 800, gapMs: 340, flightMs: 800 };
+export const paradeSchedule = { firstArriveMs: 1050, gapMs: 620, flightMs: 1050 };
 
 /** 第 i 個目標的抵達時間（子彈時間開始後的實際毫秒）。 */
 export function paradeArrivalMs(i: number) {
@@ -172,16 +171,13 @@ export function paradeFlight(i: number, counterProgress: number) {
 
 export type ParadeKind = 'servant' | 'palanquin';
 /**
- * 六個目標的起點（畫面邊緣）與終點（圍著畫面中央排一圈，彼此不重疊）。1280 × 720 畫面座標。
- * 童僕與花轎交錯，左右上方都有來的，玩家要轉著瞄。
+ * 四個目標從左右邊緣進場，童僕與喜轎交錯。座標對應 1280 × 720 畫面。
  */
 export const paradeLayout: { kind: ParadeKind; from: Point; to: Point }[] = [
   { kind: 'servant', from: { x: -40, y: 150 }, to: { x: 430, y: 300 } },
   { kind: 'palanquin', from: { x: 1320, y: 120 }, to: { x: 860, y: 280 } },
   { kind: 'servant', from: { x: 1320, y: 470 }, to: { x: 880, y: 500 } },
   { kind: 'palanquin', from: { x: -40, y: 480 }, to: { x: 400, y: 520 } },
-  { kind: 'servant', from: { x: 640, y: -60 }, to: { x: 640, y: 230 } },
-  { kind: 'palanquin', from: { x: 320, y: -60 }, to: { x: 560, y: 440 } },
 ];
 
 /**

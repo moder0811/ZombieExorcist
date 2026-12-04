@@ -1,7 +1,7 @@
 // EN-01 惹怒計數、彈簧晃動與百鬼迎親時間軸的測試（docs/討論紀錄/20261204_0030_EN-01_胸部惹怒與百鬼迎親.md 第三節）。
 import { describe, expect, it } from 'vitest';
 import {
-  chestZones, createJiggle, createRageMeter, inChest, paradeCounterGameMs, paradeCrashFrame, paradeHitRadius, paradeLayout, paradeLead,
+  chestZones, createJiggle, createRageMeter, inChest, paradeCounterGameMs, paradeCrash, paradeCrashFrame, paradeHitRadius, paradeLayout, paradeLead,
   paradeArrivalMs, paradeFlight, paradeNearZ, paradeSchedule, paradeStage, paradeTargetAt, paradeTiming, rageTuning,
 } from './rageEasterEgg';
 
@@ -100,7 +100,8 @@ describe('百鬼迎親時間軸', () => {
     expect(paradeLead).toBe(paradeTiming.roarMs + paradeTiming.summonMs + paradeTiming.counterRealMs * paradeTiming.slowFactor);
   });
 
-  it('分段：最後 625 ms 是子彈時間，實際剩餘時間換算正確', () => {
+  it('分段：實際 3.3 秒的子彈時間換算正確', () => {
+    expect(paradeCounterGameMs).toBe(825);
     expect(paradeStage(paradeLead)?.stage).toBe('roar');
     expect(paradeStage(paradeCounterGameMs + 1)?.stage).toBe('summon');
     const c = paradeStage(paradeCounterGameMs / 2)!;
@@ -109,7 +110,8 @@ describe('百鬼迎親時間軸', () => {
     expect(paradeStage(0)).toBeUndefined();
   });
 
-  it('子彈時間結束時六個目標都抵達終點並放大', () => {
+  it('子彈時間結束時四個目標都抵達終點並放大', () => {
+    expect(paradeLayout).toHaveLength(4);
     paradeLayout.forEach((t, i) => {
       const p = paradeTargetAt(i, 'counter', 1, 0);
       expect(p.size).toBeGreaterThan(140);
@@ -144,13 +146,14 @@ describe('百鬼迎親：貼臉與撞鏡頭', () => {
 
 // 2026-12-04 新增：製作者反映「打倒兩個，剩下的三個都一口氣飛過了」，改成逐一來襲。
 describe('百鬼迎親：逐一來襲', () => {
-  it('抵達時間依序、間隔 340 ms，最後一個剛好在子彈時間結束時抵達', () => {
+  it('抵達時間相隔 620 ms，最後一次撞擊在子彈時間內播完', () => {
     const arrivals = paradeLayout.map((_, i) => paradeArrivalMs(i));
+    expect(arrivals).toEqual([1050, 1670, 2290, 2910]);
     for (let i = 1; i < arrivals.length; i++) expect(arrivals[i] - arrivals[i - 1]).toBe(paradeSchedule.gapMs);
-    expect(arrivals[arrivals.length - 1]).toBe(paradeTiming.counterRealMs);
+    expect(arrivals[arrivals.length - 1] + paradeCrash.durationMs).toBeLessThan(paradeTiming.counterRealMs);
   });
 
-  it('任何時刻最多只有一個目標處在「最後 340 ms 衝刺」', () => {
+  it('任何時刻最多只有一個目標進入最後 620 ms 的衝刺', () => {
     for (let ms = 0; ms <= paradeTiming.counterRealMs; ms += 10) {
       const rushing = paradeLayout.filter((_, i) => {
         const left = paradeArrivalMs(i) - ms;
@@ -161,9 +164,9 @@ describe('百鬼迎親：逐一來襲', () => {
   });
 
   it('還沒輪到的目標在邊緣待命：大小維持 46 px、光圈滿格', () => {
-    const p = paradeTargetAt(5, 'counter', 0.2, 0);
+    const p = paradeTargetAt(3, 'counter', 0.2, 0);
     expect(p.size).toBeCloseTo(46);
-    expect(paradeFlight(5, 0.2)).toMatchObject({ t: 0, life: 1, arrived: false });
-    expect(paradeFlight(0, 800 / paradeTiming.counterRealMs).arrived).toBe(true);
+    expect(paradeFlight(3, 0.2)).toMatchObject({ t: 0, life: 1, arrived: false });
+    expect(paradeFlight(0, paradeSchedule.firstArriveMs / paradeTiming.counterRealMs).arrived).toBe(true);
   });
 });

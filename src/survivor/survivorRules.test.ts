@@ -1,7 +1,7 @@
 // 陰界倖存戰原型規則測試（docs/25 的完成條件 1–3）。
 import { describe, expect, it } from 'vitest';
 import {
-  ambushSpots, atExit, createZombie, joystickVector, keyboardVector, moveInRoom, nearestKnot, pickTarget, room, stepZombie, survivorTuning,
+  atExit, coffinExit, createZombie, joystickVector, keyboardVector, moveInRoom, nearestKnot, pickTarget, room, stepZombie, survivorTuning,
 } from './survivorRules';
 
 const r = survivorTuning.playerRadius;
@@ -133,36 +133,13 @@ describe('自動擲符與紅線結', () => {
   });
 });
 
-describe('斷結伏兵', () => {
-  const { count, radius } = survivorTuning.ambush;
-  const inFloor = (p: { x: number; y: number }) =>
-    p.x >= room.floor.x && p.x <= room.floor.x + room.floor.w && p.y >= room.floor.y && p.y <= room.floor.y + room.floor.h;
-  const onCoffin = (p: { x: number; y: number }) =>
-    room.obstacles.some((o) => p.x > o.x && p.x < o.x + o.w && p.y > o.y && p.y < o.y + o.h);
-
-  it('房間中央：3 隻平均圍在玩家周圍', () => {
-    const spots = ambushSpots(room.playerStart, count, radius);
-    expect(spots).toHaveLength(count);
-    // 靠牆那一隻會被夾回地板內，所以距離在半徑的 0.7–1 倍之間，不一定剛好等於半徑。
-    for (const p of spots) {
-      const d = Math.hypot(p.x - room.playerStart.x, p.y - room.playerStart.y);
-      expect(d).toBeGreaterThanOrEqual(radius * 0.7);
-      expect(d).toBeLessThanOrEqual(radius + 0.001);
-    }
-  });
-
-  it('在每個結旁邊斷結（貼牆角）：伏兵都在地板內、不壓棺材、不貼臉', () => {
-    for (const k of room.knots) {
-      const player = { x: k.x + 60, y: k.y + 90 };
-      for (const a of [0, 1.1, 2.2, 3.3]) {
-        const spots = ambushSpots(player, count, radius, a);
-        expect(spots.length).toBeGreaterThanOrEqual(2);
-        for (const p of spots) {
-          expect(inFloor(p)).toBe(true);
-          expect(onCoffin(p)).toBe(false);
-          expect(Math.hypot(p.x - player.x, p.y - player.y)).toBeGreaterThanOrEqual(radius * 0.7);
-        }
-      }
+describe('棺材出口', () => {
+  it('每具棺材的出口都在棺材前方的可走地板上', () => {
+    for (const coffin of room.obstacles) {
+      const exit = coffinExit(coffin);
+      expect(exit.y).toBeGreaterThan(coffin.y + coffin.h + survivorTuning.zombieRadius);
+      expect(moveInRoom(exit, { x: 0, y: 6 }, survivorTuning.zombieRadius))
+        .toEqual({ x: exit.x, y: exit.y + 6 });
     }
   });
 });

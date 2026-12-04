@@ -1,14 +1,13 @@
 // EN-02 紅魂燈改版：分裂燈與一紅一白（docs/11〈敵方待討論〉2026-12-04 列）。
 // 比喻：像打到會分裂的史萊姆——射中大紅燈不會直接消失，而是裂成兩盞小燈往左右散開再撲過來，要馬上追擊。
-// 偶爾她會同時放一紅一白：紅的照樣射，白的不能射、要用劍擋。
+// 二階固定放一紅一白：紅的照樣射，白的不能射、要用劍擋。
 // 本檔只放純資料與純函式，不碰 Phaser，方便單元測試。
 import { lanternRadiusAt, type Orb } from './lanternFx';
-
-type Phase = 1 | 2;
+import { scriptTiming, type Phase } from './bossScript';
 
 /**
  * 調整用數值（2026-12-04 製作者：「先都按照你的建議,做出來之後試過在微調」）。
- * - pairChance：每次放燈改成「一紅一白」的機率。一階 0（先讓玩家學會分裂），二階 35%。
+ * - whiteStaggerMs：雙燈同時出發，白燈晚抵達，留出由擲符切換到格擋的時間。
  * - shardFlightMs：小燈重新計時的飛行時間（第 3 題乙）。一階 0.9 秒、二階 0.7 秒。
  * - shardStaggerMs：第二盞小燈晚這麼多抵達，兩盞不會同一瞬間撞上，玩家能一盞一盞處理。
  *   [舊代碼備查 2026-12-04] shardStaggerMs: 120。製作者試玩：「兩個燈籠靠近的時間差最好要有,不然會有種瞬間同時來襲」。
@@ -19,7 +18,7 @@ type Phase = 1 | 2;
  * - whiteGuardSpirit：擋住白燈額外回的咒力（第 2 題 B）。
  */
 export const lanternTuning = {
-  pairChance: { 1: 0, 2: 0.35 } as Record<Phase, number>,
+  whiteStaggerMs: 320,
   shardFlightMs: { 1: 900, 2: 700 } as Record<Phase, number>,
   shardStaggerMs: 400,
   shardDamage: 6,
@@ -28,11 +27,18 @@ export const lanternTuning = {
   whiteGuardSpirit: 8,
 };
 
-export type Volley = 'single' | 'pair';
-
-/** 這次放燈是單盞紅燈還是一紅一白。rand 預設 Math.random，測試時傳固定值。 */
-export function rollVolley(phase: Phase, rand: () => number = Math.random): Volley {
-  return rand() < lanternTuning.pairChance[phase] ? 'pair' : 'single';
+/** 一階從鈴口放單盞紅燈，二階雙燈從鈴口兩側交旋出去。 */
+export function createLanternVolley(x: number, y: number, phase: Phase, now: number, width: number): { red: Orb; white?: Orb } {
+  const flightMs = scriptTiming.lanternFlightMs[phase];
+  const red = { x, y, fromX: x, fromY: y, born: now, duration: flightMs };
+  if (phase === 1) return { red };
+  return {
+    red: { ...red, x: x - 64, fromX: x - 64, toX: width / 2 - 125, orbitSide: -1 },
+    white: {
+      ...red, x: x + 64, fromX: x + 64, duration: flightMs + lanternTuning.whiteStaggerMs,
+      toX: width / 2 + 125, orbitSide: 1,
+    },
+  };
 }
 
 /**

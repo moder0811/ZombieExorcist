@@ -23,14 +23,9 @@ export const room = {
   exit: { x: 640, y: 178, width: 130 },
   // [舊代碼備查 2026-12-04] playerStart: { x: 640, y: 600 }、spawns 在四角。
   // 改成「紅線分三結」（docs/25 第 2 題 C）：玩家從房間中央出發；三個結在左上、右上、下方中央，要繞一圈才打得完；
-  // 殭屍改從四邊中段附近出生，不會一出生就疊在結上。
   playerStart: { x: 640, y: 410 } as Vec,
   /** 三個紅線結的位置。每個結牽一條紅線到出口，玩家順著線就找得到。 */
   knots: [{ x: 175, y: 235 }, { x: 1105, y: 235 }, { x: 640, y: 635 }] as Vec[],
-  /** 殭屍出生點：離玩家最遠的那幾個優先。 */
-  spawns: [
-    { x: 170, y: 620 }, { x: 1110, y: 620 }, { x: 420, y: 215 }, { x: 860, y: 215 },
-  ] as Vec[],
 };
 
 /**
@@ -42,7 +37,7 @@ export const room = {
  * - 自動擲符：每 0.45 秒一張，射程 460 px，追蹤目標。殭屍需要 3 下，維持清怪壓力。
  * - 跳屍：停 0.4 秒 → 蹲（預告）0.28 秒 → 空中 0.46 秒，一跳最遠 145 px（整個週期平均約 127 px/s）。落地時 30 px 內被壓到扣 10。
  *   [舊代碼備查 2026-12-04] 停 0.65 秒、一跳 130 px（約 96 px/s）：道士 260 px/s 邊走邊打，殭屍追不上，實測 0 受擊。
- * - 斷結伏兵（docs/25 殭屍壓力第 1 題 C）：每斷一個結，在玩家周圍 260 px 冒出 3 隻，不受同屏上限限制。
+ * - 斷結伏兵：每斷一個結，三具棺材各出一隻，不受一般補怪的同屏上限限制。
  * - 受擊後 0.7 秒無敵，避免同一隻連續壓兩次。
  * - 生怪：開場 3 隻，之後每 4 秒補 1 隻，同屏最多 5 隻。
  * - 紅線：分三個結，各 4 下（共 12 下）。三種選結方式見 LineMode。
@@ -77,9 +72,14 @@ export const survivorTuning = {
   /** 「按鈕鎖定」：離紅線這麼近時出現「斷開紅線」鈕，按下後鎖定紅線 lineLockMs。 */
   lineButtonRange: 230,
   lineLockMs: 1500,
-  /** 斷結伏兵：隻數、離玩家多遠冒出來（夠遠才不會貼臉，至少要跳兩下才碰得到）。 */
-  ambush: { count: 3, radius: 260 },
+  coffinRiseMs: 680,
+  coffinStaggerMs: 220,
 };
+
+/** 殭屍從棺材內起身，最後落在棺材的前側，避開障礙物碰撞區。 */
+export function coffinExit(coffin: Rect): Vec {
+  return { x: coffin.x + coffin.w / 2, y: coffin.y + coffin.h + survivorTuning.zombieRadius + 4 };
+}
 
 /**
  * 紅線的選線方式（docs/24 第 3 步要比較的三種）：
@@ -242,29 +242,4 @@ export function pickTarget(
 export function atExit(player: Vec, knots: number[]) {
   // [舊代碼備查 2026-12-04] return lineHp <= 0 && …（單一紅線）
   return knots.every((hp) => hp <= 0) && Math.abs(player.x - room.exit.x) <= room.exit.width / 2 && player.y <= room.floor.y + 40;
-}
-
-/**
- * 斷結伏兵的出生點：以玩家為圓心、半徑 radius，平均分 count 個方向（3 隻就是每 120° 一隻）。
- * 某個方向撞牆或棺材時，夾回地板內再檢查；離玩家太近（不到半徑的 0.7 倍）或壓在棺材上，就把方向轉 30° 再試，最多轉一圈。
- * 為什麼平均分方向：伏兵從三面包過來，玩家得選一個缺口突圍，而不是單純往反方向跑。
- * @param firstAngle 第一隻的方向（弧度），由呼叫端決定，方便測試與讓每次伏兵的缺口不一樣。
- */
-export function ambushSpots(player: Vec, count: number, radius: number, firstAngle = 0): Vec[] {
-  const f = room.floor;
-  const r = survivorTuning.zombieRadius;
-  const spots: Vec[] = [];
-  for (let i = 0; i < count; i++) {
-    for (let turn = 0; turn < 12; turn++) {
-      const a = firstAngle + (i * Math.PI * 2) / count + (turn * Math.PI) / 6;
-      const p = {
-        x: clamp(player.x + Math.cos(a) * radius, f.x + r, f.x + f.w - r),
-        y: clamp(player.y + Math.sin(a) * radius, f.y + r, f.y + f.h - r),
-      };
-      const ok = dist(p, player) >= radius * 0.7 && !room.obstacles.some((o) => overlaps(p, r, o))
-        && spots.every((q) => dist(p, q) >= r * 3);
-      if (ok) { spots.push(p); break; }
-    }
-  }
-  return spots;
 }
