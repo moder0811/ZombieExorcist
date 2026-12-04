@@ -100,14 +100,22 @@ export class PuppetLiveRig {
     else this.mesh.setTint(color);
   }
 
+  public setAlpha(alpha: number) {
+    if (this.fallback) this.fallback.setAlpha(alpha);
+    else this.mesh.setAlpha(alpha);
+  }
+
   public update(state: RigState) {
+    const recoil = state.recoilAgeMs < 220 ? Math.max(0, 1 - state.recoilAgeMs / 220) ** 2 : 0;
+    const x = state.centerX + recoil * 15;
+    const y = state.centerY - recoil * 10;
+    const tilt = state.tiltRad + recoil * 0.09;
     if (this.fallback) {
-      this.fallback.setPosition(state.centerX, state.centerY - state.castIntensity * 8)
-        .setRotation(state.tiltRad).setScale(state.scale);
+      this.fallback.setPosition(x, y - state.castIntensity * 8).setRotation(tilt).setScale(state.scale);
       return;
     }
-    this.mesh.setPosition(state.centerX, state.centerY);
-    this.mesh.setRotation(state.tiltRad);
+    this.mesh.setPosition(x, y);
+    this.mesh.setRotation(tilt);
     this.mesh.setScale(state.scale);
 
     const t = state.now / 1000;

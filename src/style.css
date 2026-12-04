@@ -54,7 +54,7 @@
   background:
     linear-gradient(90deg, #0b0717c4, transparent 75%),
     linear-gradient(0deg, #0b0717ed, transparent 56%),
-    url('/assets/puppet/paper-maiden-defeated-v2.webp') center / cover no-repeat;
+    url('/assets/puppet/paper-maiden-defeated-qipao.webp') center / cover no-repeat;
 }
 #win-view { margin: .65em 0 0 .45em; border: 1px solid #cabca380; background: #101817d9; color: #f3e3c3; padding: .64em .85em; font-size: clamp(12px, 1.4vw, 16px); }
 #next-chapter {
@@ -136,7 +136,7 @@
 }
 
 #panel.puppet-title {
-  --chapter-art: url('/assets/puppet/puppet-chapter-cover.webp');
+  --chapter-art: url('/assets/puppet/puppet-chapter-qipao.webp');
   background:
     linear-gradient(90deg, #0d0916ed 0%, #0d091690 35%, transparent 68%),
     var(--chapter-art) 68% center / cover no-repeat #0d0916;

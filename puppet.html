@@ -54,6 +54,7 @@
 
     <button id="mute" type="button" aria-pressed="false">聲音開啟</button>
     <button id="input-mode" type="button" aria-pressed="false">螢幕操作</button>
+    <button id="fullscreen" type="button" hidden>全螢幕</button>
   </section>
 
   <section id="touch-controls" class="fight" aria-label="螢幕操作" hidden>
@@ -67,6 +68,7 @@
     <button id="touch-pause" class="tbtn" type="button" aria-label="暫停"><i class="ico" style="-webkit-mask-image:url(art/icons/pause.webp);mask-image:url(art/icons/pause.webp)"></i></button>
   </section>
 </main>
+<section id="rotate-hint" aria-label="請橫放手機" hidden><div class="rotate-card"><div class="rotate-phone" aria-hidden="true"></div><p class="rotate-title">請橫放手機遊玩</p><p class="rotate-note">橫向時遊戲會鋪滿畫面。</p><button id="rotate-dismiss" type="button">繼續直向遊玩</button></div></section>
 <script type="module" src="/src/puppet/puppetMain.ts"></script>
 </body>
 </html>
