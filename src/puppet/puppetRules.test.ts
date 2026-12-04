@@ -4,9 +4,26 @@ import {
   applyPuppetShot,
   createPuppetBoss,
   intactThreadCount,
+  puppetAttackAt,
+  puppetAttackTiming,
   puppetTuning,
   refreshPuppetThreads,
 } from './puppetRules';
+
+describe('紙紮花娘出招節奏', () => {
+  it('一階交替練習彈反和擊落，二階才放雙燈', () => {
+    expect(Array.from({ length: 5 }, (_, i) => puppetAttackAt(1, i)))
+      .toEqual(['cyan', 'stitch', 'violet', 'butterfly', 'cyan']);
+    expect(Array.from({ length: 5 }, (_, i) => puppetAttackAt(2, i)))
+      .toEqual(['duet', 'stitch', 'duet', 'butterfly', 'stitch']);
+  });
+
+  it('二階雙燈先送青燈，紫燈晚 480 ms 抵達', () => {
+    const t = puppetAttackTiming;
+    expect(t.duetVioletDelayMs + t.violetFlightMs - t.cyanFlightMs).toBe(480);
+    expect(t.lanternWindupMs).toBeLessThan(t.lanternCastMs);
+  });
+});
 
 describe('紙紮花娘（《紙偶夜行》）核心規則', () => {
   it('初始為一階滿血且帶有 4 條完整紅絲牽線', () => {

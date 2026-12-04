@@ -2,10 +2,10 @@
 // 動態效果：
 // 1. 呼吸起伏與裙襬微擺（持續自然律動）。
 // 2. 施法前搖舉臂與袖口甩動（castIntensity 0→1 時雙袖向上揚起）。
-// 3. 受擊軟彈震盪與後仰（recoilAgeMs 觸發阻尼彈簧）。
-// 4. 斷線失衡傾斜（tiltRad 隨剩餘紫絲數量動態偏移）。
+// 3. 受擊與斷線由場景整體移動及旋轉紙偶，胸腹維持紙殼形狀。
 
 import Phaser from 'phaser';
+import { combatArt } from '../combatForeground';
 
 export interface RigState {
   now: number;
@@ -13,9 +13,7 @@ export interface RigState {
   centerY: number;
   tiltRad: number;
   castIntensity: number;
-  recoilAgeMs: number;
   staggered: boolean;
-  scale: number;
 }
 
 const RIG_SIZES: Record<string, { w: number; h: number }> = {
@@ -106,42 +104,27 @@ export class PuppetLiveRig {
   }
 
   public update(state: RigState) {
-    const recoil = state.recoilAgeMs < 220 ? Math.max(0, 1 - state.recoilAgeMs / 220) ** 2 : 0;
-    const x = state.centerX + recoil * 15;
-    const y = state.centerY - recoil * 10;
-    const tilt = state.tiltRad + recoil * 0.09;
     if (this.fallback) {
-      this.fallback.setPosition(x, y - state.castIntensity * 8).setRotation(tilt).setScale(state.scale);
+      this.fallback.setPosition(state.centerX, state.centerY).setRotation(state.tiltRad)
+        .setDisplaySize(combatArt.boss.width, combatArt.boss.height);
       return;
     }
-    this.mesh.setPosition(x, y);
-    this.mesh.setRotation(tilt);
-    this.mesh.setScale(state.scale);
+    this.mesh.setPosition(state.centerX, state.centerY);
+    this.mesh.setRotation(state.tiltRad);
+    this.mesh.setScale(combatArt.boss.width / this.texW, combatArt.boss.height / this.texH);
 
     const t = state.now / 1000;
-    const breath = Math.sin(t * 2.6);
     const sway = Math.sin(t * 1.45);
-
-    const recoilSec = state.recoilAgeMs / 1000;
-    const jiggle =
-      state.recoilAgeMs >= 0 && state.recoilAgeMs < 520
-        ? Math.sin(recoilSec * 24) * Math.exp(-recoilSec * 5.2) * 18
-        : 0;
 
     for (const item of this.bound) {
       const dxCenter = item.u - 0.5;
       const distEdge = Math.min(1, Math.abs(dxCenter) * 2);
 
-      const chestFactor = Math.exp(-((item.v - 0.36) ** 2) / 0.03);
-      const sleeveFactor = Math.max(0, (distEdge - 0.32) / 0.68) * Math.exp(-((item.v - 0.42) ** 2) / 0.06);
-      const skirtFactor = Math.max(0, (item.v - 0.52) / 0.48);
+      const sleeveFactor = Math.max(0, (distEdge - 0.65) / 0.35) * Math.exp(-((item.v - 0.42) ** 2) / 0.06);
+      const skirtFactor = Math.max(0, (item.v - 0.73) / 0.27);
 
       let ox = item.bx;
       let oy = item.by;
-
-      // 呼吸擴張＋受擊胸口軟彈（注意正交座標 y 朝上，所以往下掉是減、往上抬是加）
-      oy -= chestFactor * (breath * 5 + jiggle);
-      ox += dxCenter * chestFactor * (breath * 8 + Math.abs(jiggle) * 0.6);
 
       // 施法抬袖／雙臂展開
       oy += sleeveFactor * state.castIntensity * 54;

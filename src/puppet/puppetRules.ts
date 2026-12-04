@@ -55,6 +55,31 @@ export const puppetDifficultyModes: Record<DifficultyMode, { label: string; maxP
   challenge: { label: '挑戰模式', maxPlayerHp: 150 },
 };
 
+export type PuppetAttack = 'cyan' | 'violet' | 'duet' | 'stitch' | 'butterfly';
+
+const puppetAttacks: Record<1 | 2, readonly PuppetAttack[]> = {
+  1: ['cyan', 'stitch', 'violet', 'butterfly'],
+  2: ['duet', 'stitch', 'duet', 'butterfly', 'stitch'],
+};
+
+export const puppetAttackTiming = {
+  firstMs: 1150,
+  phaseTurnMs: 980,
+  recoveryMs: { 1: 620, 2: 440 },
+  lanternWindupMs: 420,
+  lanternCastMs: 940,
+  cyanFlightMs: 2050,
+  violetFlightMs: 1850,
+  duetVioletDelayMs: 680,
+  stitchWindupMs: { 1: 1540, 2: 1360 },
+  stitchRecoveryMs: 260,
+};
+
+export function puppetAttackAt(phase: 1 | 2, index: number) {
+  const moves = puppetAttacks[phase];
+  return moves[index % moves.length];
+}
+
 /** 建立 4 條紫絲牽線。肩腕座標對應一階立繪的繪製尺寸。 */
 export function createInitialThreads(): PuppetThread[] {
   const maxHp = puppetTuning.threadMaxHp;

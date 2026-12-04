@@ -23,6 +23,7 @@ import { createWard, isBroken, stepWard } from './ward';
 import { connectTouchControls } from './touchControls';
 import { wheelTuning } from './elementWheel';
 import { cycleTarget, defaultElemental, defaultTalisman, keyTarget, resolveThrow, toggleTarget, type ElementalTalisman } from './talismanChoice';
+import { combatArt, combatSwordPose, combatThrowOrigin, combatThrowPose } from './combatForeground';
 import { drawCombatSight, type AimTarget } from './combatSight';
 import { drawSoulSeal } from './soulSealFx';
 // [舊代碼備查 2026-12-03] import { drawRibbonStrike, drawRibbonCounter, ribbonCounterPoint, ribbonSlowFactor, rushMs } from './ribbonStrike';
@@ -337,8 +338,8 @@ class NightWatch extends Phaser.Scene {
     this.paradeFx = this.add.graphics();
     this.sights = this.add.graphics().setDepth(4);
     this.feedback = new HitFeedback(this);
-    this.sword = this.add.image(1080, 790, 'sword').setDepth(1).setOrigin(0.73, 0.86).setVisible(false);
-    this.throwHand = this.add.image(100, 775, 'throw-hand').setDepth(1).setOrigin(0.14, 0.87).setVisible(false);
+    this.sword = this.add.image(1080, 790, 'sword').setDepth(1).setOrigin(combatArt.sword.originX, combatArt.sword.originY).setVisible(false);
+    this.throwHand = this.add.image(100, 775, 'throw-hand').setDepth(1).setOrigin(combatArt.hand.originX, combatArt.hand.originY).setVisible(false);
     this.accent = this.add.text(0, 0, '', { fontFamily: 'serif', fontSize: '30px', color: '#ffe0a2', stroke: '#421c23', strokeThickness: 5 }).setOrigin(0.5).setVisible(false);
     this.taunt = this.add.text(0, 0, '', {
       fontFamily: 'Microsoft JhengHei, sans-serif', fontSize: '44px', fontStyle: 'bold',
@@ -739,50 +740,16 @@ class NightWatch extends Phaser.Scene {
   }
 
   private swordPose(at: number) {
-    const elapsed = at - this.controls.guardStart;
-    const hit = Math.max(0, 1 - (at - this.guardImpactAt) / 220);
-    const rebound = hit * Math.cos((1 - hit) * Math.PI * 2);
-    const rest = { x: 1130, y: 784, angle: -0.08 };
-    const ready = { x: 1050, y: 668, angle: 0.34 };
-    if (!this.controls.warding || elapsed >= 320) {
-      return {
-        x: Phaser.Math.Linear(rest.x, ready.x, this.swordRise) + rebound * 32,
-        y: Phaser.Math.Linear(rest.y, ready.y, this.swordRise) + rebound * 25,
-        angle: Phaser.Math.Linear(rest.angle, ready.angle, this.swordRise) + rebound * 0.24,
-      };
-    }
-
-    const windup = { x: 752, y: 700, angle: -0.32 };
-    const finish = { x: 1164, y: 658, angle: 1.18 };
-    const atWindup = elapsed < 74;
-    const atSweep = elapsed < 246;
-    const from = atWindup ? rest : atSweep ? windup : finish;
-    const to = atWindup ? windup : atSweep ? finish : ready;
-    const fraction = atWindup ? elapsed / 74 : atSweep ? (elapsed - 74) / 172 : (elapsed - 246) / 74;
-    const t = Phaser.Math.Easing.Sine.InOut(Phaser.Math.Clamp(fraction, 0, 1));
-    return {
-      x: Phaser.Math.Linear(from.x, to.x, t) + rebound * 32,
-      y: Phaser.Math.Linear(from.y, to.y, t) + rebound * 25,
-      angle: Phaser.Math.Linear(from.angle, to.angle, t) + rebound * 0.24,
-    };
+    return combatSwordPose(at, this.controls.warding, this.controls.guardStart, this.swordRise, this.guardImpactAt);
   }
 
   private throwPose(flick: number) {
-    return {
-      x: 90 + flick * 52,
-      y: 812 - this.leftRise * 77 - flick * 35,
-      angle: 0.10 - flick * 0.30,
-    };
+    return combatThrowPose(flick, this.leftRise);
   }
 
   private throwOrigin(flick: number) {
-    const hand = this.throwPose(flick);
-    return {
-      x: hand.x + 258 * Math.cos(hand.angle) + 158 * Math.sin(hand.angle),
-      y: hand.y + 258 * Math.sin(hand.angle) - 158 * Math.cos(hand.angle),
-    };
+    return combatThrowOrigin(this.throwPose(flick));
   }
-
   /** 紅袖目前的分段；不是紅袖或已生效時回傳 undefined。 */
   private ribbonNow() {
     if (this.script.move !== 'ribbon') return undefined;
@@ -1063,7 +1030,7 @@ class NightWatch extends Phaser.Scene {
     this.nextShot = this.realMs + spec.cooldownMs;
     const { x, y } = this.aim;
     const from = this.throwOrigin(1);
-    this.shotTrail = { x, y, fromX: from.x, fromY: from.y, until: this.timeMs + 106 };
+    this.shotTrail = { x, y, fromX: from.x, fromY: from.y, until: this.timeMs + combatArt.throwKickMs };
     this.flyingTalismans.push({
       fromX: from.x, fromY: from.y, toX: x, toY: y, born: this.timeMs,
       duration: element === 'wind' ? 115 : 145, element, spinSign: Math.random() > 0.5 ? 1 : -1,
@@ -1333,7 +1300,7 @@ class NightWatch extends Phaser.Scene {
       return;
     }
     const { x, y, rotation } = this.bossSprite;
-    rage.setVisible(true).setPosition(x, y).setRotation(rotation).setDisplaySize(327.68, 491.52).setAlpha(t);
+    rage.setVisible(true).setPosition(x, y).setRotation(rotation).setDisplaySize(combatArt.boss.width, combatArt.boss.height).setAlpha(t);
     const fade = Math.max(0, 2 * t - 1);
     this.bossSprite.setAlpha(1 - fade * fade);
   }
@@ -1500,7 +1467,7 @@ class NightWatch extends Phaser.Scene {
     const { x, y, rotation } = this.bossSprite;
     bottom.setTexture(fromKey!);
     top.setTexture(toKey!);
-    for (const img of this.bellPoses) img.setPosition(x, y).setRotation(rotation).setDisplaySize(327.68, 491.52).setVisible(true);
+    for (const img of this.bellPoses) img.setPosition(x, y).setRotation(rotation).setDisplaySize(combatArt.boss.width, combatArt.boss.height).setVisible(true);
     top.setAlpha(blend!.t);
     // [舊代碼備查 2026-12-03] bottom.setAlpha(1 - t²)：收招後段（t≈0.8）兩層都半透明，暗背景上整個新娘看起來變淡。
     // 改成下層前半段維持全不透明，後半段才以 1 − (2t − 1)² 讓出：t = 0.78 時合成不透明度約 93%（舊算法約 87%）。
@@ -1903,10 +1870,10 @@ class NightWatch extends Phaser.Scene {
     const t = this.timeMs / 1000;
     const move = this.script.move;
     this.bossSprite.x = move === 'charge' ? this.chargeX
-      : 650 + Math.sin(t * 1.75) * (this.boss.phase === 1 ? 52 : 81);
+      : combatArt.boss.centerX + Math.sin(t * 1.75) * combatArt.boss.sway[this.boss.phase];
     const recoil = Math.max(0, this.recoilUntil - this.timeMs) / 570;
     const flinch = this.interrupt ? Math.sin(Math.PI * (this.timeMs - this.interrupt.at) / 180) : 0;
-    this.bossSprite.y = 599 + Math.sin(t * 2) * 7 - (move === 'ribbon' ? 19 : 0) - recoil * 11;
+    this.bossSprite.y = combatArt.boss.feetY + Math.sin(t * 2) * 7 - (move === 'ribbon' ? 19 : 0) - recoil * 11;
     this.bossSprite.x += recoil * 25 + flinch * 18;
     this.bossSprite.setScale(0.32);
     this.bossSprite.rotation = (move === 'bell' ? -0.055 : Math.sin(t * 2) * 0.017) + recoil * 0.12 + flinch * 0.10;
@@ -1976,7 +1943,7 @@ class NightWatch extends Phaser.Scene {
     const frame = brideMotionFrame(this.timeMs - this.motionStart, this.motionStrength);
     const texture = cast > 0 ? pose + '-cast-' + cast : frame === 0 ? pose : pose + '-motion-' + frame;
     this.bossSprite.setTexture(texture);
-    this.bossSprite.setDisplaySize(327.68, 491.52);
+    this.bossSprite.setDisplaySize(combatArt.boss.width, combatArt.boss.height);
     // 胸部晃動要靠變形網格顯示：彈簧還在擺、而且不是鈴擊姿勢圖或怒喝立繪蓋在上面時，才切到網格。
     const jiggleOffset = this.jiggle.step(step);
     const bellCovering = move === 'bell' || this.timeMs - this.bellRecoverAt < 300;
@@ -2090,13 +2057,13 @@ class NightWatch extends Phaser.Scene {
     this.feedback.draw(t * 1000);
     this.drawEnemyText();
     const shot = this.shotTrail;
-    const kick = shot ? Math.max(0, (shot.until - this.timeMs) / 106) : 0;
+    const kick = shot ? Math.max(0, (shot.until - this.timeMs) / combatArt.throwKickMs) : 0;
     const sword = this.swordPose(this.timeMs);
-    this.sword.setVisible(true).setDisplaySize(385, 257).setPosition(sword.x, sword.y).setRotation(sword.angle);
+    this.sword.setVisible(true).setDisplaySize(combatArt.sword.width, combatArt.sword.height).setPosition(sword.x, sword.y).setRotation(sword.angle);
     const hand = this.throwPose(kick);
-    this.throwHand.setVisible(true).setDisplaySize(345, 230).setPosition(hand.x, hand.y).setRotation(hand.angle);
+    this.throwHand.setVisible(true).setDisplaySize(combatArt.hand.width, combatArt.hand.height).setPosition(hand.x, hand.y).setRotation(hand.angle);
     if (shot && this.timeMs < shot.until) {
-      const age = 1 - (shot.until - this.timeMs) / 106;
+      const age = 1 - (shot.until - this.timeMs) / combatArt.throwKickMs;
       const tail = Math.max(0, age - 0.32);
       const x = Phaser.Math.Linear(shot.fromX, shot.x, age);
       const y = Phaser.Math.Linear(shot.fromY, shot.y, age);

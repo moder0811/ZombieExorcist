@@ -101,17 +101,17 @@
 @media (max-width: 440px) {
   #boss-hud, .screen-controls #boss-hud { left: 24%; width: 52%; }
 }
-#boss-hud.bride-boss-hud, .screen-controls #boss-hud.bride-boss-hud {
+#boss-hud.combat-boss-hud, .screen-controls #boss-hud.combat-boss-hud {
   left: auto;
   right: max(12%, calc(env(safe-area-inset-right) + 48px));
   width: 24%;
 }
-#boss-hud.bride-boss-hud .boss-caption {
+#boss-hud.combat-boss-hud .boss-caption {
   gap: 4px;
   letter-spacing: normal;
   white-space: nowrap;
 }
-#boss-hud.bride-boss-hud .boss-caption strong { font-size: 1em; }
+#boss-hud.combat-boss-hud .boss-caption strong { font-size: 1em; }
 #theme-preview {
   margin: .65em 0 0 .45em;
   border: 1px solid #cabca380;
