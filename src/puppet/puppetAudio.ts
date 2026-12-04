@@ -1,0 +1,129 @@
+// 《紙偶夜行：紙紮花娘》Web Audio 程式化配樂與音效引擎（免外部音檔也能即時演奏）。
+// 特色：使用中國五聲音階（宮商角徵羽：D, E, F#, A, B / 小調羽調式）彈撥合成古箏／琵琶懸疑伴奏，
+// 並提供「紅絲斷裂聲（高頻脆響）」、「青金靈燈彈反（清脆銅磬共鳴）」與「紙心魂印暴擊」音效。
+// 自學關鍵字：五聲音階（Pentatonic Scale）、Web Audio API、BiquadFilterNode、撥弦合成（Plucked String Envelope）。
+
+export class PuppetAudio {
+  private ctx?: AudioContext;
+  private master?: GainNode;
+  private muted = false;
+  private bgmTimer?: number;
+  private step = 0;
+
+  private ensureCtx(): AudioContext | undefined {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => undefined);
+      return this.ctx;
+    }
+    const AudioCls = window.AudioContext;
+    if (!AudioCls) return undefined;
+    this.ctx = new AudioCls();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = this.muted ? 0 : 0.75;
+    this.master.connect(this.ctx.destination);
+    return this.ctx;
+  }
+
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (this.ctx && this.master) {
+      this.master.gain.setTargetAtTime(muted ? 0 : 0.75, this.ctx.currentTime, 0.04);
+    }
+  }
+
+  /** 啟動五聲音階暗黑民俗循環配樂（一階懸疑慢板 / 二階急促緊湊）。 */
+  public startBgm(getPhase: () => 1 | 2): void {
+    this.stopBgm();
+    this.ensureCtx();
+    // 羽調式五聲音階頻率（Hz）：A3, C4, D4, E4, G4, A4, C5, D5
+    const scale = [220, 261.63, 293.66, 329.63, 392.0, 440, 523.25, 587.33];
+    const pattern1 = [0, 3, 2, 4, 3, 1, 2, 0];
+    const pattern2 = [0, 5, 4, 7, 5, 3, 6, 4];
+
+    const tick = () => {
+      const ctx = this.ctx;
+      if (!ctx || !this.master || this.muted || ctx.state !== 'running') return;
+      const phase = getPhase();
+      const pat = phase === 2 ? pattern2 : pattern1;
+      const idx = pat[this.step % pat.length];
+      const freq = scale[idx];
+      const now = ctx.currentTime;
+
+      // 撥弦主音（三角波＋低通濾波快速收斂，像古箏／三味線）
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      osc.type = phase === 2 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(phase === 2 ? 2200 : 1400, now);
+      filter.frequency.exponentialRampToValueAtTime(280, now + 0.38);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(phase === 2 ? 0.08 : 0.06, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.42);
+      osc.connect(filter).connect(gain).connect(this.master);
+      osc.start(now);
+      osc.stop(now + 0.44);
+
+      // 每 4 拍補一記低沉堂鼓
+      if (this.step % 4 === 0) {
+        const drum = ctx.createOscillator();
+        const dGain = ctx.createGain();
+        drum.type = 'sine';
+        drum.frequency.setValueAtTime(phase === 2 ? 95 : 78, now);
+        drum.frequency.exponentialRampToValueAtTime(38, now + 0.24);
+        dGain.gain.setValueAtTime(0.14, now);
+        dGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        drum.connect(dGain).connect(this.master);
+        drum.start(now);
+        drum.stop(now + 0.3);
+      }
+      this.step++;
+    };
+
+    this.bgmTimer = window.setInterval(tick, 320);
+  }
+
+  public stopBgm(): void {
+    if (this.bgmTimer !== undefined) {
+      window.clearInterval(this.bgmTimer);
+      this.bgmTimer = undefined;
+    }
+  }
+
+  /** 紅絲牽線斷裂的脆響（高頻琴弦崩斷音）。 */
+  public playThreadSnap(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx || !this.master) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1180, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.19);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+    osc.connect(gain).connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.22);
+  }
+
+  /** 青金靈燈彈反成功（雙層銅磬清亮共鳴）。 */
+  public playParryClang(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx || !this.master) return;
+    const now = ctx.currentTime;
+    for (const [f0, f1, g] of [[880, 1320, 0.14], [1760, 1740, 0.08]] as const) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(f1, now + 0.08);
+      gain.gain.setValueAtTime(g, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      osc.connect(gain).connect(this.master);
+      osc.start(now);
+      osc.stop(now + 0.46);
+    }
+  }
+}

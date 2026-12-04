@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyParryReflect,
+  applyPuppetShot,
+  createPuppetBoss,
+  intactThreadCount,
+  puppetTuning,
+  refreshPuppetThreads,
+} from './puppetRules';
+
+describe('紙紮花娘（《紙偶夜行》）核心規則', () => {
+  it('初始為一階滿血且帶有 4 條完整紅絲牽線', () => {
+    const boss = createPuppetBoss();
+    expect(boss.phase).toBe(1);
+    expect(boss.hp).toBe(puppetTuning.maxBossHp);
+    expect(intactThreadCount(boss)).toBe(4);
+    expect(boss.tiltRad).toBe(0);
+  });
+
+  it('火符對牽線有 1.5 倍燃燒傷害，切斷全部 4 條牽線後會進入失衡破防', () => {
+    const boss = createPuppetBoss();
+    // 用火符連續射斷 4 條牽線（每發 9 * 1.5 = 14 傷，3 發必斷 36 HP）
+    for (const t of boss.threads) {
+      applyPuppetShot(boss, 'thread', 'fire', 1000, t.id);
+      applyPuppetShot(boss, 'thread', 'fire', 1200, t.id);
+      applyPuppetShot(boss, 'thread', 'fire', 1400, t.id);
+    }
+    expect(intactThreadCount(boss)).toBe(0);
+    expect(boss.staggerUntil).toBe(1400 + puppetTuning.staggerMs);
+  });
+
+  it('破防期間用雷符打中胸口「紙心魂印」會觸發高額雙倍暴擊', () => {
+    const boss = createPuppetBoss();
+    boss.threads.forEach((t) => { t.hp = 0; });
+    boss.staggerUntil = 10000;
+
+    const hitCore = applyPuppetShot(boss, 'core', 'thunder', 5000);
+    const hitBody = applyPuppetShot(boss, 'body', 'basic', 5100);
+    expect(hitCore.damageDealt).toBeGreaterThan(hitBody.damageDealt * 2);
+  });
+
+  it('一階失衡破防結束後會自動重新結回 4 條牽線', () => {
+    const boss = createPuppetBoss();
+    boss.threads.forEach((t) => { t.hp = 0; });
+    boss.staggerUntil = 5000;
+
+    expect(refreshPuppetThreads(boss, 4999)).toBe(false);
+    expect(refreshPuppetThreads(boss, 5000)).toBe(true);
+    expect(intactThreadCount(boss)).toBe(4);
+    expect(boss.tiltRad).toBe(0);
+  });
+
+  it('精準彈反青金靈燈會造成高額反傷並直接炸斷 1 條牽線', () => {
+    const boss = createPuppetBoss();
+    const res = applyParryReflect(boss, 2000);
+    expect(res.damageDealt).toBe(puppetTuning.parryReflectDamage);
+    expect(res.brokenThreadId).toBeDefined();
+    expect(intactThreadCount(boss)).toBe(3);
+    expect(boss.tiltRad).not.toBe(0);
+  });
+
+  it('一階血量降到半血門檻時會進入二階覺醒並掙脫所有牽線', () => {
+    const boss = createPuppetBoss();
+    boss.hp = puppetTuning.phase2Threshold + 10;
+    const res = applyParryReflect(boss, 3000);
+    expect(res.triggeredPhase2).toBe(true);
+    expect(boss.phase).toBe(2);
+    expect(boss.hp).toBe(puppetTuning.phase2Threshold);
+    expect(intactThreadCount(boss)).toBe(0);
+  });
+});

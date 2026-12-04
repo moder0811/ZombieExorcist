@@ -14,6 +14,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         survivor: resolve(__dirname, 'survivor.html'),
+        puppet: resolve(__dirname, 'puppet.html'),
       },
     },
   },
