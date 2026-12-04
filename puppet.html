@@ -1,12 +1,70 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>紙偶夜行｜紙紮花娘</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#080507">
+  <title>天師鬥殭屍 · 紙偶夜行（紙紮花娘）</title>
 </head>
-<body style="margin:0;background:#080507;color:#f5ebd9;font-family:'Microsoft JhengHei',sans-serif;overflow:hidden;">
-  <div id="app" style="width:100vw;height:100vh;display:flex;align-items:center;justify-content:center;"></div>
-  <script type="module" src="/src/puppet/puppetMain.ts"></script>
+<body>
+<main id="play" aria-label="紙偶夜行：紙紮花娘">
+  <section id="stage">
+    <section id="game" aria-label="陰界紙紮坊"></section>
+
+    <header id="boss-hud" class="fight" hidden>
+      <div class="boss-caption">
+        <span>陰界紙偶</span>
+        <strong>紙紮花娘</strong>
+        <span id="phase">一階 · 紅絲 4/4</span>
+      </div>
+      <progress id="boss" max="2600" value="2600" aria-label="紙紮花娘血量"></progress>
+    </header>
+
+    <footer id="hud" class="fight" hidden>
+      <div class="player">
+        <span>護身符</span>
+        <progress id="ward" value="40" max="40" aria-label="護身符能量"></progress>
+        <span>氣血</span>
+        <progress id="hp" value="250" max="250" aria-label="氣血"></progress>
+        <span>咒力 <em id="spirit-val">45</em></span>
+        <progress id="spirit" value="45" max="100" aria-label="咒力"></progress>
+      </div>
+      <div id="stance-wrap">
+        <div id="element-pill">鎮魂符 [1/2/3/Q]</div>
+        <div id="stance">射斷四條紅絲或彈反青金靈燈！</div>
+      </div>
+      <div class="ammo"><span>鎮魂符</span><strong aria-label="無限">∞</strong></div>
+    </footer>
+
+    <div id="keys" class="fight" hidden>左鍵擲符 · 右鍵橫劍 · [1/2/3]或[Q]換符 · [E]五行五芒星陣 · Esc暫停</div>
+
+    <section id="panel">
+      <div class="panel-copy">
+        <p class="chapter">第二夜　｜　紙偶夜行</p>
+        <h1 id="title">紙紮花娘</h1>
+        <p id="description">紅絲未斷，她只是提線木偶；紅絲全斷，才是花娘覺醒之時。<br>射斷左右四條紅絲讓她失衡露出「紙心魂印」，或按右鍵彈反「青金靈燈」直接炸線；集滿 80 咒力按 [E] 畫五芒星大陣！</p>
+        <button id="action" disabled>踏入紙紮坊 <span aria-hidden="true">↗</span></button>
+        <button id="challenge" type="button">挑戰模式 <small>氣血 150</small></button>
+        <button id="back-bride" type="button" onclick="location.href='index.html'" style="margin:.65em 0 0 .45em;border:1px solid #cabca380;background:#101817d9;color:#f3e3c3;padding:.64em .85em;font-size:clamp(12px,1.4vw,16px);">返回鬼新娘關卡</button>
+        <p class="controls">滑鼠瞄準　·　鍵盤操作　·　支援螢幕觸控鈕</p>
+      </div>
+    </section>
+
+    <button id="mute" type="button" aria-pressed="false">聲音開啟</button>
+    <button id="input-mode" type="button" aria-pressed="false">螢幕操作</button>
+  </section>
+
+  <section id="touch-controls" class="fight" aria-label="螢幕操作" hidden>
+    <div id="touch-aim"><strong aria-hidden="true">⊕</strong><span>瞄準</span></div>
+    <div class="touch-arc">
+      <button id="touch-fire" class="tbtn" type="button" aria-pressed="false" aria-label="擲符"><i class="ico" style="-webkit-mask-image:url(art/icons/fire.webp);mask-image:url(art/icons/fire.webp)"></i><small>擲符</small></button>
+      <button id="touch-guard" class="tbtn" type="button" aria-pressed="false" aria-label="格擋"><i class="ico" style="-webkit-mask-image:url(art/icons/guard.webp);mask-image:url(art/icons/guard.webp)"></i><small>格擋</small></button>
+      <button id="touch-element" class="tbtn" type="button" aria-label="換符"><i class="ico" style="-webkit-mask-image:url(art/icons/talisman-fire.webp);mask-image:url(art/icons/talisman-fire.webp)"></i><small>換符</small></button>
+      <button id="touch-ult" class="tbtn" type="button" disabled aria-label="五行陣"><i class="ico" style="-webkit-mask-image:url(art/icons/ult.webp);mask-image:url(art/icons/ult.webp)"></i><small>五行陣</small></button>
+    </div>
+    <button id="touch-pause" class="tbtn" type="button" aria-label="暫停"><i class="ico" style="-webkit-mask-image:url(art/icons/pause.webp);mask-image:url(art/icons/pause.webp)"></i></button>
+  </section>
+</main>
+<script type="module" src="/src/puppet/puppetMain.ts"></script>
 </body>
 </html>

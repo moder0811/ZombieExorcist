@@ -1,19 +1,15 @@
-// 《紙偶夜行：紙紮花娘》主戰鬥場景（Phaser 3.90.0）。
-// 玩法核心：
-// 1. 左鍵／點擊射出符咒（1/2/3 或 Q 切換鎮魂／火／雷／風符）：火符燒紙身與紅線 1.5 倍、雷符打魂印 1.6 倍、風符掃傷相鄰牽線。
-// 2. 右鍵（或右下格擋鈕）舉劍格擋：精準格擋「青金靈燈」可直接彈反飛回花娘身上，瞬間炸斷 1 條牽線並造成 95 點重創！
-// 3. 4 條紅絲牽線全斷後，花娘失衡露出胸口「紙心魂印」6.5 秒（2 倍暴擊）。半血進入二階「斷線覺醒」。
-
+// 《紙偶夜行：紙紮花娘》完整戰鬥主控台（對齊鬼新娘規格：HTML HUD 血條、底部觸控／鍵盤按鈕、Live Mesh 骨架動畫、五行五芒星大招與四種招式）。
+import '../style.css';
 import Phaser from 'phaser';
 import { drawCombatSight, type AimTarget } from '../combatSight';
 import { drawGuardContact, guardQuality, guardStop, type GuardContact } from '../guardContact';
 import { HitFeedback } from '../hitFeedback';
 import { resolvePlayerHit } from '../playerHit';
 import { PlayerInput } from '../playerInput';
-import { healPlayer, inEllipse, type DifficultyMode } from '../rules';
+import { healPlayer, healTuning, inEllipse, type DifficultyMode } from '../rules';
 import { Sfx } from '../sfx';
 import { drawSoulSeal } from '../soulSealFx';
-import { cycleTarget, defaultElemental, defaultTalisman, keyTarget, resolveThrow, type ElementalTalisman } from '../talismanChoice';
+import { cycleTarget, defaultElemental, defaultTalisman, keyTarget, resolveThrow, toggleTarget, type ElementalTalisman } from '../talismanChoice';
 import {
   drawElementalBursts,
   drawFlyingTalismans,
@@ -22,8 +18,10 @@ import {
   type FlyingTalisman,
   type TalismanElement,
 } from '../talismanFx';
+import { ULTIMATE_REGISTRY, type GestureNode } from '../ultimates';
 import { createWard, stepWard, type Ward } from '../ward';
 import { PuppetAudio } from './puppetAudio';
+import { PuppetLiveRig } from './puppetRig';
 import {
   applyParryReflect,
   applyPuppetShot,
@@ -40,15 +38,14 @@ const W = 1280;
 const H = 720;
 
 interface LanternProjectile {
-  id: number;
-  kind: 'red' | 'cyanParry';
+  kind: 'red' | 'cyanParry' | 'butterfly';
   fromX: number;
   fromY: number;
   toX: number;
   toY: number;
   born: number;
   duration: number;
-  hp: number;
+  phaseSeed: number;
 }
 
 interface ReflectedOrb {
@@ -60,11 +57,14 @@ interface ReflectedOrb {
   duration: number;
 }
 
-interface RibbonAttack {
+interface RibbonSweep {
   born: number;
   windupMs: number;
   resolved: boolean;
 }
+
+// 取得 DOM 元素輔助
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 class PuppetStageScene extends Phaser.Scene {
   private readonly audio = new PuppetAudio();
@@ -72,12 +72,12 @@ class PuppetStageScene extends Phaser.Scene {
   private readonly inputState = new PlayerInput();
 
   private difficulty: DifficultyMode = 'novice';
-  private stageState: 'title' | 'battle' | 'victory' | 'defeat' = 'title';
+  private stageState: 'title' | 'battle' | 'paused' | 'victory' | 'defeat' = 'title';
   private boss: PuppetBossState = createPuppetBoss();
   private ward: Ward = createWard();
   private playerHp = 250;
   private maxPlayerHp = 250;
-  private spirit = 40;
+  private spirit = 45;
   private readonly maxSpirit = 100;
 
   private selectedTalisman: TalismanElement = defaultTalisman;
@@ -86,40 +86,74 @@ class PuppetStageScene extends Phaser.Scene {
   private hitStopUntil = 0;
   private battleStartAt = 0;
   private lastClock = 0;
+  private muted = false;
 
-  // 統計數據（結算畫面用）
+  // 五行五芒星大招狀態
+  private ultActive = false;
+  private ultEndAt = 0;
+  private ultHitNodes = new Set<number>();
+
+  // 統計數據
   private stats = { snaps: 0, parries: 0, hits: 0, guards: 0, perfectGuards: 0 };
 
-  // 畫面物件與圖層
-  private bgImage!: Phaser.GameObjects.Image;
-  private bossSprite!: Phaser.GameObjects.Image;
+  // 畫面物件
+  private rig!: PuppetLiveRig;
   private fxBack!: Phaser.GameObjects.Graphics;
   private fxFront!: Phaser.GameObjects.Graphics;
   private sightGfx!: Phaser.GameObjects.Graphics;
-  private hudText!: Phaser.GameObjects.Text;
-  private tipText!: Phaser.GameObjects.Text;
   private feedback!: HitFeedback;
 
-  // 投射物與特效清單
-  private projectiles: FlyingTalisman[] = [];
+  // 動態招式清單
+  private projectiles: LanternProjectile[] = [];
+  private talismans: FlyingTalisman[] = [];
   private bursts: ElementalBurst[] = [];
-  private lanterns: LanternProjectile[] = [];
   private reflects: ReflectedOrb[] = [];
-  private ribbons: RibbonAttack[] = [];
+  private ribbons: RibbonSweep[] = [];
   private guardContacts: GuardContact[] = [];
+
   private nextLanternAt = 0;
+  private nextButterflyAt = 0;
   private nextRibbonAt = 0;
-  private nextId = 1;
+  private castAnimUntil = 0;
+  private castAnimStart = 0;
 
   private pointerX = W / 2;
   private pointerY = H * 0.42;
   private coreHitAt = -1000;
+  private bossRecoilAt = -1000;
   private bossFlashUntil = 0;
   private bossCenterX = W / 2;
-  private bossCenterY = 395;
+  private bossCenterY = 390;
 
-  // 覆蓋層（標題與結算）
-  private overlayContainer!: Phaser.GameObjects.Container;
+  // DOM 參照
+  private dom!: {
+    play: HTMLElement;
+    panel: HTMLElement;
+    title: HTMLElement;
+    desc: HTMLElement;
+    action: HTMLButtonElement;
+    challenge: HTMLButtonElement;
+    bossHud: HTMLElement;
+    bossBar: HTMLProgressElement;
+    phaseLabel: HTMLElement;
+    hud: HTMLElement;
+    wardBar: HTMLProgressElement;
+    hpBar: HTMLProgressElement;
+    spiritBar: HTMLProgressElement;
+    spiritVal: HTMLElement;
+    pill: HTMLElement;
+    stance: HTMLElement;
+    keys: HTMLElement;
+    mute: HTMLButtonElement;
+    inputMode: HTMLButtonElement;
+    touchControls: HTMLElement;
+    touchAim: HTMLElement;
+    touchFire: HTMLButtonElement;
+    touchGuard: HTMLButtonElement;
+    touchElement: HTMLButtonElement;
+    touchUlt: HTMLButtonElement;
+    touchPause: HTMLButtonElement;
+  };
 
   constructor() {
     super('PuppetStage');
@@ -133,159 +167,204 @@ class PuppetStageScene extends Phaser.Scene {
 
   create() {
     this.input.mouse?.disableContextMenu();
+    this.bindDom();
 
-    // 背景
-    this.bgImage = this.add.image(W / 2, H / 2, 'puppet-bg').setDisplaySize(W, H).setDepth(0);
-    // 壓暗中央背景一點，讓紅衣花娘與青玉魂印更跳出來
-    this.add.rectangle(W / 2, H / 2, W, H, 0x090407, 0.28).setDepth(0.2);
+    // 舞台背景與柔暗濾鏡
+    this.add.image(W / 2, H / 2, 'puppet-bg').setDisplaySize(W, H).setDepth(0);
+    this.add.rectangle(W / 2, H / 2, W, H, 0x090407, 0.25).setDepth(0.2);
 
     this.fxBack = this.add.graphics().setDepth(1);
-    this.bossSprite = this.add.image(W / 2, 405, 'maiden-p1').setScale(0.66).setDepth(1.5);
+    this.rig = new PuppetLiveRig(this, 'maiden-p1', W / 2, 395, 0.72);
     this.fxFront = this.add.graphics().setDepth(2.5);
     this.sightGfx = this.add.graphics().setDepth(5);
     this.feedback = new HitFeedback(this);
 
-    // 頂部 HUD 狀態列
-    this.hudText = this.add.text(24, 16, '', {
-      fontFamily: 'Microsoft JhengHei, sans-serif',
-      fontSize: '16px',
-      fontStyle: 'bold',
-      color: '#f8ecd7',
-      stroke: '#1a0a0d',
-      strokeThickness: 4,
-    }).setDepth(6);
-
-    this.tipText = this.add.text(W / 2, H - 30, '', {
-      fontFamily: 'Microsoft JhengHei, sans-serif',
-      fontSize: '15px',
-      fontStyle: 'bold',
-      color: '#ffe5a3',
-      stroke: '#16090b',
-      strokeThickness: 4,
-    }).setOrigin(0.5).setDepth(6);
-
-    // 滑鼠與鍵盤事件
+    // 畫布滑鼠與鍵盤事件
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
       this.pointerX = p.x;
       this.pointerY = p.y;
+      if (this.ultActive) this.checkUltNodeHover(p.x, p.y);
     });
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
       this.pointerX = p.x;
       this.pointerY = p.y;
       if (this.stageState !== 'battle') return;
       this.inputState.mouseButtons = p.buttons;
+      if (this.ultActive) this.checkUltNodeHover(p.x, p.y);
     });
     this.input.on('pointerup', (p: Phaser.Input.Pointer) => {
       this.inputState.mouseButtons = p.buttons;
     });
 
     this.input.keyboard?.on('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (this.stageState === 'battle') this.togglePause(true);
+        else if (this.stageState === 'paused') this.togglePause(false);
+        return;
+      }
       if (this.stageState !== 'battle') return;
-      if (e.key === '1') this.switchTalisman('fire');
-      else if (e.key === '2') this.switchTalisman('thunder');
-      else if (e.key === '3') this.switchTalisman('wind');
-      else if (e.key.toLowerCase() === 'q') this.selectedTalisman = cycleTarget(this.selectedTalisman);
-      else if (e.key.toLowerCase() === 'm') this.audio.setMuted(true);
+      if (e.key === '1') this.pickElement('fire');
+      else if (e.key === '2') this.pickElement('thunder');
+      else if (e.key === '3') this.pickElement('wind');
+      else if (e.key.toLowerCase() === 'q') this.setTalisman(cycleTarget(this.selectedTalisman));
+      else if (e.key.toLowerCase() === 'e') this.tryStartUltimate();
+      else if (e.key.toLowerCase() === 'm') this.toggleMute();
     });
 
-    this.buildTitleOverlay();
+    // 啟用開始按鈕
+    this.dom.action.disabled = false;
+    this.syncHud();
   }
 
-  private switchTalisman(el: ElementalTalisman) {
-    this.lastElemental = el;
-    this.selectedTalisman = keyTarget(this.selectedTalisman, el);
-  }
-
-  private buildTitleOverlay() {
-    this.overlayContainer?.destroy();
-    const box = this.add.container(0, 0).setDepth(10);
-    box.add(this.add.rectangle(W / 2, H / 2, W, H, 0x070306, 0.72));
-
-    box.add(this.add.text(W / 2, 130, '紙偶夜行｜紙紮花娘', {
-      fontFamily: 'Microsoft JhengHei, sans-serif',
-      fontSize: '46px',
-      fontStyle: 'bold',
-      color: '#ffe2c2',
-      stroke: '#2a0912',
-      strokeThickness: 7,
-    }).setOrigin(0.5));
-
-    box.add(this.add.text(W / 2, 225,
-      '「紅絲未斷，她只是提線木偶；紅絲全斷，才是花娘甦醒之時。」\n'
-      + '• 左鍵擲符（1 火符燒線 / 2 雷符轟魂印 / 3 風符掃線 / Q 輪切）\n'
-      + '• 右鍵橫劍格擋：精準擋下「青金靈燈」可直接彈反炸斷紅線！', {
-        fontFamily: 'Microsoft JhengHei, sans-serif',
-        fontSize: '18px',
-        color: '#f2d9c2',
-        align: 'center',
-        lineSpacing: 10,
-      }).setOrigin(0.5));
-
-    const makeBtn = (x: number, y: number, label: string, bg: number, onClick: () => void) => {
-      const rect = this.add.rectangle(x, y, 250, 56, bg, 0.94).setStrokeStyle(2, 0xf7c588).setInteractive({ useHandCursor: true });
-      const txt = this.add.text(x, y, label, {
-        fontFamily: 'Microsoft JhengHei, sans-serif', fontSize: '20px', fontStyle: 'bold', color: '#fff5e4',
-      }).setOrigin(0.5);
-      rect.on('pointerover', () => rect.setFillStyle(0x8e2438, 1));
-      rect.on('pointerout', () => rect.setFillStyle(bg, 0.94));
-      rect.on('pointerdown', onClick);
-      box.add([rect, txt]);
+  private bindDom() {
+    this.dom = {
+      play: $('play'),
+      panel: $('panel'),
+      title: $('title'),
+      desc: $('description'),
+      action: $('action'),
+      challenge: $('challenge'),
+      bossHud: $('boss-hud'),
+      bossBar: $('boss'),
+      phaseLabel: $('phase'),
+      hud: $('hud'),
+      wardBar: $('ward'),
+      hpBar: $('hp'),
+      spiritBar: $('spirit'),
+      spiritVal: $('spirit-val'),
+      pill: $('element-pill'),
+      stance: $('stance'),
+      keys: $('keys'),
+      mute: $('mute'),
+      inputMode: $('input-mode'),
+      touchControls: $('touch-controls'),
+      touchAim: $('touch-aim'),
+      touchFire: $('touch-fire'),
+      touchGuard: $('touch-guard'),
+      touchElement: $('touch-element'),
+      touchUlt: $('touch-ult'),
+      touchPause: $('touch-pause'),
     };
 
-    makeBtn(W / 2 - 145, 385, '新手模式（250 氣血）', 0x611927, () => this.startBattle('novice'));
-    makeBtn(W / 2 + 145, 385, '挑戰模式（150 氣血）', 0x45121d, () => this.startBattle('challenge'));
-    makeBtn(W / 2, 475, '返回「鬼新娘」關卡', 0x221c24, () => { window.location.href = 'index.html'; });
+    this.dom.action.onclick = () => {
+      if (this.stageState === 'paused') this.togglePause(false);
+      else this.startBattle('novice');
+    };
+    this.dom.challenge.onclick = () => this.startBattle('challenge');
+    this.dom.mute.onclick = () => this.toggleMute();
 
-    this.overlayContainer = box;
+    // 螢幕操作模式切換
+    this.dom.inputMode.onclick = () => {
+      const on = !this.dom.play.classList.contains('screen-controls');
+      this.dom.play.classList.toggle('screen-controls', on);
+      this.dom.inputMode.setAttribute('aria-pressed', String(on));
+      this.dom.touchControls.hidden = !on || this.stageState !== 'battle';
+    };
+
+    // 觸控／滑鼠螢幕按鈕綁定（擲符 / 格擋 / 換符 / 五行陣 / 暫停）
+    const bindHoldBtn = (btn: HTMLButtonElement, bit: 1 | 2) => {
+      const down = (ev: PointerEvent) => {
+        ev.preventDefault();
+        if (this.stageState !== 'battle') return;
+        this.inputState.touchButtons |= bit;
+        btn.setAttribute('aria-pressed', 'true');
+      };
+      const up = () => {
+        this.inputState.touchButtons &= ~bit;
+        btn.setAttribute('aria-pressed', 'false');
+      };
+      btn.addEventListener('pointerdown', down);
+      btn.addEventListener('pointerup', up);
+      btn.addEventListener('pointercancel', up);
+      btn.addEventListener('pointerleave', up);
+    };
+    bindHoldBtn(this.dom.touchFire, 1);
+    bindHoldBtn(this.dom.touchGuard, 2);
+
+    this.dom.touchElement.onclick = () => {
+      if (this.stageState === 'battle') {
+        this.setTalisman(toggleTarget(this.selectedTalisman, this.lastElemental));
+      }
+    };
+    this.dom.touchUlt.onclick = () => {
+      if (this.stageState === 'battle') this.tryStartUltimate();
+    };
+    this.dom.touchPause.onclick = () => {
+      if (this.stageState === 'battle') this.togglePause(true);
+      else if (this.stageState === 'paused') this.togglePause(false);
+    };
+
+    // 左側觸控瞄準盤拖拽
+    let aimPtr: number | null = null;
+    let lastX = 0;
+    let lastY = 0;
+    this.dom.touchAim.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      aimPtr = ev.pointerId;
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      this.dom.touchAim.classList.add('dragging');
+      this.dom.touchAim.setPointerCapture(ev.pointerId);
+    });
+    this.dom.touchAim.addEventListener('pointermove', (ev) => {
+      if (aimPtr !== ev.pointerId) return;
+      const dx = (ev.clientX - lastX) * 1.85;
+      const dy = (ev.clientY - lastY) * 1.85;
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      this.pointerX = Math.max(40, Math.min(W - 40, this.pointerX + dx));
+      this.pointerY = Math.max(40, Math.min(H - 60, this.pointerY + dy));
+      if (this.ultActive) this.checkUltNodeHover(this.pointerX, this.pointerY);
+    });
+    const endAim = (ev: PointerEvent) => {
+      if (aimPtr === ev.pointerId) {
+        aimPtr = null;
+        this.dom.touchAim.classList.remove('dragging');
+      }
+    };
+    this.dom.touchAim.addEventListener('pointerup', endAim);
+    this.dom.touchAim.addEventListener('pointercancel', endAim);
   }
 
-  private showEndOverlay(win: boolean) {
-    this.stageState = win ? 'victory' : 'defeat';
-    this.audio.stopBgm();
-    this.inputState.reset();
-    this.overlayContainer?.destroy();
-    const box = this.add.container(0, 0).setDepth(10);
-    box.add(this.add.rectangle(W / 2, H / 2, W, H, 0x070306, 0.78));
+  private toggleMute() {
+    this.muted = !this.muted;
+    this.audio.setMuted(this.muted);
+    this.dom.mute.textContent = this.muted ? '聲音關閉' : '聲音開啟';
+    this.dom.mute.setAttribute('aria-pressed', String(this.muted));
+  }
 
-    const sec = ((this.lastClock - this.battleStartAt) / 1000).toFixed(1);
-    box.add(this.add.text(W / 2, 165, win ? '紅絲盡斷｜鎮魂成功' : '燈滅魂散｜再戰一場', {
-      fontFamily: 'Microsoft JhengHei, sans-serif',
-      fontSize: '42px',
-      fontStyle: 'bold',
-      color: win ? '#9df5d3' : '#ff9288',
-      stroke: '#1d070c',
-      strokeThickness: 6,
-    }).setOrigin(0.5));
+  private togglePause(pause: boolean) {
+    if (pause) {
+      this.stageState = 'paused';
+      this.inputState.reset();
+      this.dom.panel.hidden = false;
+      this.dom.title.textContent = '暫停休息';
+      this.dom.desc.textContent = '紅絲暫止，屏息整頓後再繼續破陣。';
+      this.dom.action.innerHTML = '繼續戰鬥 <span aria-hidden="true">↗</span>';
+      this.dom.challenge.hidden = true;
+      this.dom.touchControls.hidden = true;
+    } else {
+      this.stageState = 'battle';
+      this.dom.panel.hidden = true;
+      const screenOn = this.dom.play.classList.contains('screen-controls');
+      this.dom.touchControls.hidden = !screenOn;
+    }
+  }
 
-    box.add(this.add.text(W / 2, 265,
-      `${puppetDifficultyModes[this.difficulty].label}　｜　用時 ${sec} 秒　｜　斷線 ${this.stats.snaps}　｜　彈反靈燈 ${this.stats.parries}\n`
-      + `受擊 ${this.stats.hits}　｜　格擋 ${this.stats.guards}（精準 ${this.stats.perfectGuards}）`, {
-        fontFamily: 'Microsoft JhengHei, sans-serif',
-        fontSize: '20px',
-        color: '#f5e7d2',
-        align: 'center',
-        lineSpacing: 12,
-      }).setOrigin(0.5));
+  private pickElement(el: ElementalTalisman) {
+    this.lastElemental = el;
+    this.setTalisman(keyTarget(this.selectedTalisman, el));
+  }
 
-    const retryRect = this.add.rectangle(W / 2 - 135, 395, 220, 52, 0x611927, 0.95).setStrokeStyle(2, 0xf7c588).setInteractive({ useHandCursor: true });
-    const retryTxt = this.add.text(W / 2 - 135, 395, '再戰紙紮花娘', {
-      fontFamily: 'Microsoft JhengHei, sans-serif', fontSize: '19px', fontStyle: 'bold', color: '#fff5e4',
-    }).setOrigin(0.5);
-    retryRect.on('pointerdown', () => this.startBattle(this.difficulty));
-
-    const backRect = this.add.rectangle(W / 2 + 135, 395, 220, 52, 0x221c24, 0.95).setStrokeStyle(2, 0xb8a290).setInteractive({ useHandCursor: true });
-    const backTxt = this.add.text(W / 2 + 135, 395, '回鬼新娘關卡', {
-      fontFamily: 'Microsoft JhengHei, sans-serif', fontSize: '19px', fontStyle: 'bold', color: '#f2e6d8',
-    }).setOrigin(0.5);
-    backRect.on('pointerdown', () => { window.location.href = 'index.html'; });
-
-    box.add([retryRect, retryTxt, backRect, backTxt]);
-    this.overlayContainer = box;
+  private setTalisman(el: TalismanElement) {
+    this.selectedTalisman = el;
+    const spec = TALISMAN_SPECS[el];
+    this.dom.pill.textContent = spec.badge;
+    this.dom.pill.style.color = spec.accentHex;
   }
 
   private startBattle(mode: DifficultyMode) {
     this.difficulty = mode;
-    this.overlayContainer?.destroy();
     this.stageState = 'battle';
     this.boss = createPuppetBoss();
     this.ward = createWard();
@@ -296,35 +375,138 @@ class PuppetStageScene extends Phaser.Scene {
     this.lastElemental = defaultElemental;
     this.stats = { snaps: 0, parries: 0, hits: 0, guards: 0, perfectGuards: 0 };
     this.projectiles = [];
+    this.talismans = [];
     this.bursts = [];
-    this.lanterns = [];
     this.reflects = [];
     this.ribbons = [];
     this.guardContacts = [];
+    this.ultActive = false;
+    this.ultHitNodes.clear();
     this.feedback.reset();
     this.inputState.reset();
-    this.bossSprite.setTexture('maiden-p1').setPosition(W / 2, 405).setRotation(0).setScale(0.66).clearTint();
+    this.rig.setTexture('maiden-p1');
+    this.rig.setTint(undefined);
 
     const now = this.time.now;
     this.battleStartAt = now;
     this.lastClock = now;
-    this.nextLanternAt = now + 1300;
+    this.nextLanternAt = now + 1200;
+    this.nextButterflyAt = now + 4500;
     this.nextRibbonAt = now + 3600;
     this.audio.startBgm(() => this.boss.phase);
+
+    this.dom.panel.hidden = true;
+    this.dom.bossHud.hidden = false;
+    this.dom.hud.hidden = false;
+    this.dom.keys.hidden = false;
+    this.dom.bossBar.max = this.boss.maxHp;
+    this.dom.hpBar.max = this.maxPlayerHp;
+    this.dom.touchControls.hidden = !this.dom.play.classList.contains('screen-controls');
+    this.setTalisman('basic');
+    this.dom.stance.textContent = '射斷四條紅絲或用右鍵彈反「青金靈燈」！';
+    this.syncHud();
   }
 
-  /** 取得花娘某條牽線目前在畫面上真正的下端掛點座標（隨花娘左右飄移與傾斜跟著移動）。 */
-  private threadBottomPos(t: PuppetThread): { x: number; y: number } {
-    const cos = Math.cos(this.bossSprite.rotation);
-    const sin = Math.sin(this.bossSprite.rotation);
+  private showEnd(win: boolean) {
+    this.stageState = win ? 'victory' : 'defeat';
+    this.audio.stopBgm();
+    this.inputState.reset();
+    this.ultActive = false;
+    const sec = ((this.lastClock - this.battleStartAt) / 1000).toFixed(1);
+
+    this.dom.bossHud.hidden = true;
+    this.dom.hud.hidden = true;
+    this.dom.keys.hidden = true;
+    this.dom.touchControls.hidden = true;
+    this.dom.panel.hidden = false;
+    this.dom.title.textContent = win ? '紅絲盡斷 · 鎮魂成功' : '燈滅魂散 · 敗走紙紮坊';
+    this.dom.desc.innerHTML =
+      `${puppetDifficultyModes[this.difficulty].label}　｜　用時 ${sec} 秒　｜　斷線 ${this.stats.snaps}　｜　彈反靈燈 ${this.stats.parries}<br>`
+      + `受擊 ${this.stats.hits} 次　｜　格擋 ${this.stats.guards} 次（精準 ${this.stats.perfectGuards} 次）`;
+    this.dom.action.innerHTML = '再戰紙紮花娘 <span aria-hidden="true">↗</span>';
+    this.dom.challenge.hidden = false;
+  }
+
+  private syncHud() {
+    this.dom.bossBar.value = this.boss.hp;
+    this.dom.phaseLabel.textContent =
+      this.boss.phase === 1
+        ? `一階 · 紅絲 ${intactThreadCount(this.boss)}/4`
+        : '二階 · 斷線覺醒';
+    this.dom.wardBar.value = this.ward.energy;
+    this.dom.hpBar.value = this.playerHp;
+    this.dom.spiritBar.value = this.spirit;
+    this.dom.spiritVal.textContent = String(Math.floor(this.spirit));
+
+    const canUlt = this.spirit >= ULTIMATE_REGISTRY.five_elements_star.spiritCost && !this.ultActive;
+    this.dom.touchUlt.disabled = !canUlt;
+    this.dom.touchUlt.classList.toggle('ready', canUlt);
+  }
+
+  /** 發動「五行五芒星大陣」（[E] 鍵或螢幕按鈕）：消耗 80 咒力，進入慢動作一筆劃結印！ */
+  private tryStartUltimate() {
+    const def = ULTIMATE_REGISTRY.five_elements_star;
+    if (this.ultActive || this.spirit < def.spiritCost) return;
+    this.spirit -= def.spiritCost;
+    this.ultActive = true;
+    this.ultEndAt = this.time.now + def.durationMs;
+    this.ultHitNodes.clear();
+    this.audio.playParryClang();
+    this.dom.stance.textContent = '【五行五芒星陣】滑過五個光點連成大陣！';
+  }
+
+  private checkUltNodeHover(px: number, py: number) {
+    const nodes = ULTIMATE_REGISTRY.five_elements_star.nodes;
+    nodes.forEach((n, idx) => {
+      if (!this.ultHitNodes.has(idx) && Math.hypot(px - n.x, py - n.y) <= 52) {
+        this.ultHitNodes.add(idx);
+        this.sfx.play('coreHit');
+        this.bursts.push({ x: n.x, y: n.y, born: this.time.now, duration: 400, element: 'thunder' });
+        if (this.ultHitNodes.size === nodes.length) this.finishUltimate(true);
+      }
+    });
+  }
+
+  private finishUltimate(full: boolean) {
+    this.ultActive = false;
+    const def = ULTIMATE_REGISTRY.five_elements_star;
+    const dmg = full ? def.fullDamage : def.partialDamage;
+    this.cameras.main.flash(360, 250, 220, 120);
+    this.cameras.main.shake(300, 0.015);
+    this.audio.playParryClang();
+
+    // 五行大陣直接震斷一階剩餘 1 條紅絲（或全部）並重創花娘
+    if (full && this.boss.phase === 1) {
+      for (const t of this.boss.threads) t.hp = 0;
+      this.boss.staggerUntil = this.time.now + puppetTuning.staggerMs;
+      this.boss.tiltRad = 0.12;
+      this.stats.snaps++;
+      this.audio.playThreadSnap();
+    }
+    const floor = this.boss.phase === 1 ? puppetTuning.phase2Threshold : 0;
+    const applied = Math.max(0, Math.min(this.boss.hp - floor, dmg));
+    this.boss.hp -= applied;
+    this.bossRecoilAt = this.time.now;
+    this.bossFlashUntil = this.time.now + 180;
+    this.coreHitAt = this.time.now;
+    this.feedback.number(this.bossCenterX, this.bossCenterY - 40, applied, 'core', this.time.now);
+    if (this.boss.phase === 1 && this.boss.hp <= puppetTuning.phase2Threshold) {
+      this.enterPhase2(this.time.now);
+    }
+    this.dom.stance.textContent = full ? '五行天雷焚婚陣大成！重創花娘！' : '陣法收勢！';
+    if (this.boss.hp <= 0) this.showEnd(true);
+  }
+
+  private threadBottomPos(t: PuppetThread) {
+    const cos = Math.cos(this.boss.tiltRad);
+    const sin = Math.sin(this.boss.tiltRad);
     return {
       x: this.bossCenterX + t.anchorDx * cos - t.anchorDy * sin,
       y: this.bossCenterY + t.anchorDx * sin + t.anchorDy * cos,
     };
   }
 
-  /** 計算點到線段的最短距離（用來判斷準星／符咒有沒有射斷紅絲牽線）。 */
-  private distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  private distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number) {
     const dx = x2 - x1;
     const dy = y2 - y1;
     const len2 = dx * dx + dy * dy;
@@ -333,13 +515,14 @@ class PuppetStageScene extends Phaser.Scene {
     return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
   }
 
-  /** 依目前準星位置判斷瞄準了什麼（紅燈／魂印／紅線／本體），用來變換準星顏色。 */
   private resolveAim(x: number, y: number): { target: AimTarget; threadId?: PuppetThread['id'] } {
-    for (const l of this.lanterns) {
+    for (const l of this.projectiles) {
       const p = Math.min(1, Math.max(0, (this.time.now - l.born) / l.duration));
       const lx = l.fromX + (l.toX - l.fromX) * p;
       const ly = l.fromY + (l.toY - l.fromY) * p;
-      if (l.kind === 'red' && Math.hypot(x - lx, y - ly) <= 28 + p * 18) return { target: 'lantern' };
+      if ((l.kind === 'red' || l.kind === 'butterfly') && Math.hypot(x - lx, y - ly) <= 30 + p * 18) {
+        return { target: 'lantern' };
+      }
     }
     if (this.boss.phase === 1) {
       for (const t of this.boss.threads) {
@@ -351,7 +534,7 @@ class PuppetStageScene extends Phaser.Scene {
       }
     }
     const coreOpen = this.time.now < this.boss.staggerUntil || this.boss.phase === 2;
-    if (coreOpen && inEllipse(x, y, this.bossCenterX, this.bossCenterY - 22, 44, 44)) {
+    if (coreOpen && inEllipse(x, y, this.bossCenterX, this.bossCenterY - 22, 46, 46)) {
       return { target: 'core' };
     }
     if (inEllipse(x, y, this.bossCenterX, this.bossCenterY + 10, 125, 225)) {
@@ -369,49 +552,59 @@ class PuppetStageScene extends Phaser.Scene {
 
     const now = time;
     const realMs = performance.now();
-    const dt = Math.min(50, delta);
+    const scale = this.ultActive ? ULTIMATE_REGISTRY.five_elements_star.bulletTimeScale : 1;
+    const dt = Math.min(50, delta) * scale;
     this.lastClock = now;
 
-    // 頓幀期間（Hitstop）暫停推進招式計時
-    const inHitStop = now < this.hitStopUntil;
+    if (this.ultActive && now >= this.ultEndAt) {
+      this.finishUltimate(false);
+    }
 
+    const inHitStop = now < this.hitStopUntil;
     this.inputState.sync(true, now, realMs);
     stepWard(this.ward, now, dt);
 
-    // 檢查一階破防期是否結束、重新長回牽線
     if (refreshPuppetThreads(this.boss, now)) {
-      this.tipText.setText('花娘重新結回紅絲牽線！瞄準左右紅絲再切斷！');
+      this.dom.stance.textContent = '花娘重新結回紅絲牽線！瞄準紅絲或彈反靈燈！';
     }
 
-    // 花娘動態位置與骨架呼吸／失衡傾斜動畫
+    // 更新 Live Mesh 骨架位置、施法抬袖強度與受擊軟彈
     if (!inHitStop) {
-      const swayFreq = this.boss.phase === 2 ? 0.0024 : 0.0013;
-      const swayAmp = this.boss.phase === 2 ? 125 : 42;
+      const swayFreq = this.boss.phase === 2 ? 0.0022 : 0.0012;
+      const swayAmp = this.boss.phase === 2 ? 120 : 38;
       this.bossCenterX = W / 2 + Math.sin(now * swayFreq) * swayAmp;
       const staggered = this.boss.phase === 1 && now < this.boss.staggerUntil;
-      const bob = staggered ? 28 + Math.sin(now * 0.008) * 3 : Math.sin(now * 0.003) * 8;
-      this.bossCenterY = 400 + bob;
-      const targetRot = staggered ? 0.14 : this.boss.tiltRad + Math.sin(now * 0.002) * 0.025;
-      this.bossSprite.x = Phaser.Math.Linear(this.bossSprite.x, this.bossCenterX, 0.14);
-      this.bossSprite.y = Phaser.Math.Linear(this.bossSprite.y, this.bossCenterY, 0.14);
-      this.bossSprite.rotation = Phaser.Math.Linear(this.bossSprite.rotation, targetRot, 0.12);
+      this.bossCenterY = 390 + (staggered ? 24 : Math.sin(now * 0.003) * 8);
     }
 
-    if (now < this.bossFlashUntil) this.bossSprite.setTintFill(0xffd2b8);
-    else this.bossSprite.clearTint();
+    const castProgress =
+      now < this.castAnimUntil
+        ? Math.sin(((now - this.castAnimStart) / Math.max(1, this.castAnimUntil - this.castAnimStart)) * Math.PI)
+        : 0;
+    this.rig.setTint(now < this.bossFlashUntil ? 0xffd2b8 : undefined);
+    this.rig.update({
+      now,
+      centerX: this.bossCenterX,
+      centerY: this.bossCenterY,
+      tiltRad: this.boss.tiltRad,
+      castIntensity: castProgress,
+      recoilAgeMs: now - this.bossRecoilAt,
+      staggered: this.boss.phase === 1 && now < this.boss.staggerUntil,
+      scale: 0.72,
+    });
 
-    // 玩家左鍵連發擲符（右鍵格擋時不擲符）
+    // 左鍵擲符
     const spec = TALISMAN_SPECS[this.selectedTalisman];
-    if (this.inputState.held && !this.inputState.warding && now - this.lastShotAt >= spec.cooldownMs) {
+    if (!this.ultActive && this.inputState.held && !this.inputState.warding && now - this.lastShotAt >= spec.cooldownMs) {
       this.lastShotAt = now;
       const { element, fallback } = resolveThrow(this.selectedTalisman, this.spirit, (e) => TALISMAN_SPECS[e].spiritCost);
-      if (fallback) this.selectedTalisman = 'basic';
+      if (fallback) this.setTalisman('basic');
       else this.spirit = Math.max(0, this.spirit - TALISMAN_SPECS[element].spiritCost);
 
       this.sfx.play('throw');
-      this.projectiles.push({
+      this.talismans.push({
         fromX: W * 0.5,
-        fromY: H - 45,
+        fromY: H - 48,
         toX: this.pointerX,
         toY: this.pointerY,
         born: now,
@@ -422,84 +615,107 @@ class PuppetStageScene extends Phaser.Scene {
       this.resolveShotImpact(this.pointerX, this.pointerY, element, now);
     }
 
-    // 排程 Boss 放燈籠與紅袖橫掃
-    if (!inHitStop && now >= this.nextLanternAt) {
-      const pair = this.boss.phase === 2 || Math.random() < 0.52;
-      this.spawnLantern(pair ? 'cyanParry' : 'red', now, -1);
-      if (this.boss.phase === 2) this.spawnLantern('red', now + 380, 1);
-      const intact = intactThreadCount(this.boss);
-      const baseCd = this.boss.phase === 2 ? 2100 : 2500 + (4 - intact) * 280;
-      this.nextLanternAt = now + baseCd;
+    // 排程 Boss 招式：燈籠、紙蝶、紅綾夾擊
+    if (!inHitStop && !this.ultActive) {
+      if (now >= this.nextLanternAt) {
+        const isParry = this.boss.phase === 2 || Math.random() < 0.48;
+        this.castAnimStart = now;
+        this.castAnimUntil = now + 680;
+        this.spawnProjectile(isParry ? 'cyanParry' : 'red', now, -1);
+        if (this.boss.phase === 2) this.spawnProjectile('red', now + 350, 1);
+        const intact = intactThreadCount(this.boss);
+        this.nextLanternAt = now + (this.boss.phase === 2 ? 2000 : 2400 + (4 - intact) * 260);
+      }
+      if (now >= this.nextButterflyAt) {
+        this.spawnProjectile('butterfly', now, Math.random() < 0.5 ? -1 : 1);
+        this.nextButterflyAt = now + 5200;
+      }
+      if (now >= this.nextRibbonAt) {
+        this.castAnimStart = now;
+        this.castAnimUntil = now + 800;
+        this.ribbons.push({ born: now, windupMs: this.boss.phase === 2 ? 1200 : 1500, resolved: false });
+        this.nextRibbonAt = now + (this.boss.phase === 2 ? 4600 : 6000);
+      }
     }
 
-    if (!inHitStop && now >= this.nextRibbonAt) {
-      this.ribbons.push({ born: now, windupMs: this.boss.phase === 2 ? 1250 : 1550, resolved: false });
-      this.nextRibbonAt = now + (this.boss.phase === 2 ? 4800 : 6200);
-    }
-
-    // 更新燈籠飛彈與格擋／彈反
-    this.updateLanterns(now, realMs);
+    this.updateProjectiles(now, realMs);
     this.updateReflects(now);
     this.updateRibbons(now, realMs);
 
-    // 繪製紅絲牽線（一階）
+    // 繪製 4 條紅絲牽線
     if (this.boss.phase === 1) {
       for (const t of this.boss.threads) {
         if (t.hp <= 0) continue;
         const b = this.threadBottomPos(t);
         const ratio = t.hp / t.maxHp;
-        this.fxBack.lineStyle(5, 0x3b0710, 0.7).lineBetween(t.topX, t.topY, b.x, b.y);
-        this.fxBack.lineStyle(2.4, ratio > 0.5 ? 0xff496e : 0xffb36b, 0.95).lineBetween(t.topX, t.topY, b.x, b.y);
+        this.fxBack.lineStyle(5, 0x3b0710, 0.72).lineBetween(t.topX, t.topY, b.x, b.y);
+        this.fxBack.lineStyle(2.5, ratio > 0.5 ? 0xff496e : 0xffb36b, 0.96).lineBetween(t.topX, t.topY, b.x, b.y);
         this.fxFront.fillStyle(0xff8095, 0.95).fillCircle(b.x, b.y, 5);
       }
     }
 
-    // 繪製胸口魂印（破防或二階）
+    // 繪製胸口魂印
     if (this.boss.phase === 2 || now < this.boss.staggerUntil) {
       const until = this.boss.phase === 2 ? now + 5000 : this.boss.staggerUntil;
       drawSoulSeal(this.fxFront, { x: this.bossCenterX, y: this.bossCenterY - 22 }, now, until, puppetTuning.staggerMs, this.coreHitAt);
     }
 
-    // 繪製飛符、爆裂、格擋火花、飄字與準星
-    drawFlyingTalismans(this.fxFront, this.projectiles, now);
+    // 繪製五行大招五芒星節點
+    if (this.ultActive) this.drawUltimateNodes(now);
+
+    drawFlyingTalismans(this.fxFront, this.talismans, now);
     drawElementalBursts(this.fxFront, this.bursts, now);
     for (const c of this.guardContacts) drawGuardContact(this.fxFront, c, now);
     this.guardContacts = this.guardContacts.filter((c) => now - c.at < 980);
     this.feedback.draw(now);
 
-    const aim = this.resolveAim(this.pointerX, this.pointerY);
-    drawCombatSight(this.sightGfx, { x: W / 2, y: H - 45 }, { x: this.pointerX, y: this.pointerY }, aim.target, true, now - this.coreHitAt < 120, TALISMAN_SPECS[this.selectedTalisman].color);
+    // 橫劍格擋視覺提示弧（按住右鍵時在畫面下方亮出青金劍氣護弧）
+    if (this.inputState.warding) {
+      this.fxFront.lineStyle(5, 0x7af5d8, 0.75).beginPath().arc(W / 2, H + 40, 220, Math.PI * 1.18, Math.PI * 1.82).strokePath();
+    }
 
-    // 更新左上角 HUD 資訊
-    const intact = this.boss.phase === 1 ? `紅絲 ${intactThreadCount(this.boss)}/4` : '二階・斷線覺醒';
-    const guardLabel = this.inputState.warding ? '｜【橫劍格擋中】' : '';
-    this.hudText.setText(
-      `紙紮花娘 HP ${this.boss.hp}/${this.boss.maxHp}（${intact}）　｜　`
-      + `氣血 ${this.playerHp}/${this.maxPlayerHp}　｜　護身 ${Math.floor(this.ward.energy)}/${40}　｜　`
-      + `咒力 ${Math.floor(this.spirit)}/${this.maxSpirit}　｜　${TALISMAN_SPECS[this.selectedTalisman].badge}${guardLabel}`
-    );
+    const aim = this.resolveAim(this.pointerX, this.pointerY);
+    drawCombatSight(this.sightGfx, { x: W / 2, y: H - 48 }, { x: this.pointerX, y: this.pointerY }, aim.target, true, now - this.coreHitAt < 120, TALISMAN_SPECS[this.selectedTalisman].color);
+    this.syncHud();
+  }
+
+  private drawUltimateNodes(now: number) {
+    const nodes = ULTIMATE_REGISTRY.five_elements_star.nodes;
+    this.fxFront.fillStyle(0x06040a, 0.45).fillRect(0, 0, W, H);
+    // 畫出已連線的五芒星線條
+    const hitList = [...this.ultHitNodes];
+    for (let i = 1; i < hitList.length; i++) {
+      const a = nodes[hitList[i - 1]];
+      const b = nodes[hitList[i]];
+      this.fxFront.lineStyle(4, 0xfacc15, 0.92).lineBetween(a.x, a.y, b.x, b.y);
+    }
+    nodes.forEach((n: GestureNode, idx: number) => {
+      const done = this.ultHitNodes.has(idx);
+      const pulse = 30 + Math.sin(now * 0.012 + idx) * 4;
+      this.fxFront.fillStyle(n.color, done ? 0.85 : 0.28).fillCircle(n.x, n.y, pulse);
+      this.fxFront.lineStyle(3, done ? 0xffffff : n.color, 0.95).strokeCircle(n.x, n.y, pulse);
+    });
   }
 
   private resolveShotImpact(x: number, y: number, element: TalismanElement, now: number) {
-    // 1. 先檢查是否射中飛來中的紅紙燈
-    for (let i = this.lanterns.length - 1; i >= 0; i--) {
-      const l = this.lanterns[i];
-      if (l.kind !== 'red') continue;
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const l = this.projectiles[i];
+      if (l.kind === 'cyanParry') continue;
       const p = Math.min(1, Math.max(0, (now - l.born) / l.duration));
       const lx = l.fromX + (l.toX - l.fromX) * p;
       const ly = l.fromY + (l.toY - l.fromY) * p;
-      if (Math.hypot(x - lx, y - ly) <= 30 + p * 18) {
-        this.lanterns.splice(i, 1);
+      if (Math.hypot(x - lx, y - ly) <= 32 + p * 18) {
+        this.projectiles.splice(i, 1);
         this.bursts.push({ x: lx, y: ly, born: now, duration: 360, element });
         this.sfx.play('lanternBreak');
-        this.playerHp = healPlayer(this.playerHp, 5, this.maxPlayerHp);
-        this.spirit = Math.min(this.maxSpirit, this.spirit + 5);
-        this.feedback.number(lx, ly, 5, 'heal', now);
+        const heal = l.kind === 'butterfly' ? healTuning.butterfly : 5;
+        this.playerHp = healPlayer(this.playerHp, heal, this.maxPlayerHp);
+        this.spirit = Math.min(this.maxSpirit, this.spirit + 6);
+        this.feedback.number(lx, ly, heal, 'heal', now);
         return;
       }
     }
 
-    // 2. 判定打中花娘哪個部位
     const aim = this.resolveAim(x, y);
     if (aim.target === 'none') return;
 
@@ -507,12 +723,15 @@ class PuppetStageScene extends Phaser.Scene {
     const outcome = applyPuppetShot(this.boss, zone, element, now, aim.threadId);
     this.spirit = Math.min(this.maxSpirit, this.spirit + outcome.spiritGain);
     this.bursts.push({ x, y, born: now, duration: 340, element });
+    this.bossRecoilAt = now;
 
     if (outcome.brokenThreadId) {
       this.stats.snaps++;
       this.audio.playThreadSnap();
       this.cameras.main.shake(120, 0.006);
-      this.tipText.setText(outcome.triggeredStagger ? '四絲全斷！花娘失衡露出胸口「紙心魂印」，快用雷符猛攻！' : '切斷一條紅絲！花娘重心歪斜了！');
+      this.dom.stance.textContent = outcome.triggeredStagger
+        ? '四絲全斷！花娘失衡露出「紙心魂印」，快用雷符猛攻！'
+        : '切斷一條紅絲！花娘重心歪斜了！';
     }
     if (outcome.damageDealt > 0) {
       this.bossFlashUntil = now + 75;
@@ -526,54 +745,64 @@ class PuppetStageScene extends Phaser.Scene {
       }
     }
     if (outcome.triggeredPhase2) this.enterPhase2(now);
-    if (this.boss.hp <= 0) this.showEndOverlay(true);
+    if (this.boss.hp <= 0) this.showEnd(true);
   }
 
   private enterPhase2(now: number) {
-    this.bossSprite.setTexture('maiden-p2');
+    this.rig.setTexture('maiden-p2');
     this.cameras.main.flash(320, 180, 40, 70);
     this.cameras.main.shake(260, 0.012);
     this.hitStopUntil = now + 260;
-    this.tipText.setText('【二階覺醒】紅絲盡碎！花娘掙脫束縛，小心雙燈與紅綾掃擊！');
+    this.dom.stance.textContent = '【二階覺醒】紅絲盡碎！小心雙燈連發與紅綾夾擊！';
   }
 
-  private spawnLantern(kind: 'red' | 'cyanParry', now: number, sideHint: -1 | 1) {
-    this.lanterns.push({
-      id: this.nextId++,
+  private spawnProjectile(kind: LanternProjectile['kind'], now: number, side: -1 | 1) {
+    this.projectiles.push({
       kind,
-      fromX: this.bossCenterX + sideHint * 70,
-      fromY: this.bossCenterY - 30,
-      toX: W / 2 + sideHint * 50,
-      toY: H - 65,
+      fromX: this.bossCenterX + side * 75,
+      fromY: this.bossCenterY - 35,
+      toX: W / 2 + side * (kind === 'butterfly' ? 160 : 55),
+      toY: H - 70,
       born: now,
-      duration: kind === 'cyanParry' ? 2100 : 1850,
-      hp: 1,
+      duration: kind === 'cyanParry' ? 2150 : kind === 'butterfly' ? 2600 : 1850,
+      phaseSeed: Math.random() * 6,
     });
   }
 
-  private updateLanterns(now: number, realMs: number) {
-    for (let i = this.lanterns.length - 1; i >= 0; i--) {
-      const l = this.lanterns[i];
+  private updateProjectiles(now: number, realMs: number) {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const l = this.projectiles[i];
       const p = (now - l.born) / l.duration;
       if (p < 0) continue;
-      const lx = l.fromX + (l.toX - l.fromX) * Math.min(1, p);
+      const flutter = l.kind === 'butterfly' ? Math.sin(now * 0.012 + l.phaseSeed) * 34 : 0;
+      const lx = l.fromX + (l.toX - l.fromX) * Math.min(1, p) + flutter;
       const ly = l.fromY + (l.toY - l.fromY) * Math.min(1, p);
-      const r = 16 + Math.min(1, p) * 26;
+      const r = (l.kind === 'butterfly' ? 12 : 16) + Math.min(1, p) * 24;
 
       if (l.kind === 'cyanParry') {
+        // 畫出青金靈燈（內核＋外框＋最後 350ms 亮白彈反圈）
         this.fxFront.fillStyle(0x7af5d8, 0.25).fillCircle(lx, ly, r * 1.45);
         this.fxFront.lineStyle(3, 0xa8ffe6, 0.95).strokeCircle(lx, ly, r);
-        // 最後 250ms 亮起「可彈反」外環提示
+        this.fxFront.lineStyle(2, 0xeafff9, 0.9).strokeRect(lx - r * 0.45, ly - r * 0.55, r * 0.9, r * 1.1);
         if (l.duration - (now - l.born) <= 350) {
-          this.fxFront.lineStyle(4, 0xffffff, 0.95).strokeCircle(lx, ly, r + 9);
+          this.fxFront.lineStyle(4, 0xffffff, 0.98).strokeCircle(lx, ly, r + 10);
         }
+      } else if (l.kind === 'butterfly') {
+        // 畫出雙翅金紙蝶（射爆回血）
+        const wing = 8 + Math.abs(Math.sin(now * 0.02)) * 12;
+        this.fxFront.fillStyle(0xfde047, 0.85).fillTriangle(lx, ly, lx - wing, ly - 10, lx - wing * 0.6, ly + 10);
+        this.fxFront.fillStyle(0xfbbf24, 0.85).fillTriangle(lx, ly, lx + wing, ly - 10, lx + wing * 0.6, ly + 10);
       } else {
+        // 畫出紅紙燈籠（燈身＋木框＋底穗）
         this.fxFront.fillStyle(0xff4d5a, 0.3).fillCircle(lx, ly, r * 1.35);
-        this.fxFront.fillStyle(0xff9b7a, 0.95).fillCircle(lx, ly, r * 0.72);
+        this.fxFront.fillStyle(0xe11d48, 0.92).fillRoundedRect(lx - r * 0.55, ly - r * 0.68, r * 1.1, r * 1.36, 8);
+        this.fxFront.lineStyle(2, 0xfde68a, 0.9).strokeRoundedRect(lx - r * 0.55, ly - r * 0.68, r * 1.1, r * 1.36, 8);
+        this.fxFront.lineStyle(2, 0xff9b7a, 0.8).lineBetween(lx, ly + r * 0.68, lx, ly + r * 1.05);
       }
 
       if (p >= 1) {
-        this.lanterns.splice(i, 1);
+        this.projectiles.splice(i, 1);
+        if (l.kind === 'butterfly') continue;
         const g = guardQuality(this.inputState.warding, realMs - this.inputState.guardPressedAt);
         const dmg = l.kind === 'cyanParry' ? 22 : 16;
         const hit = resolvePlayerHit(dmg, g, this.ward, this.playerHp, now);
@@ -582,14 +811,13 @@ class PuppetStageScene extends Phaser.Scene {
           this.stats.hits++;
           this.cameras.main.shake(150, 0.008);
           this.feedback.number(lx, ly - 30, hit.taken, 'player', now);
-          if (this.playerHp <= 0) this.showEndOverlay(false);
+          if (this.playerHp <= 0) this.showEnd(false);
         } else {
           this.stats.guards++;
           if (g === 'perfect') this.stats.perfectGuards++;
           this.guardContacts.push({ at: now, x: lx, y: ly - 15, source: 'lantern', perfect: g === 'perfect' });
           this.hitStopUntil = now + guardStop(g === 'perfect');
           if (l.kind === 'cyanParry') {
-            // 青金靈燈被擋住 → 直接反飛砸回花娘！
             this.stats.parries++;
             this.audio.playParryClang();
             this.reflects.push({ fromX: lx, fromY: ly, toX: this.bossCenterX, toY: this.bossCenterY - 20, born: now, duration: 280 });
@@ -613,6 +841,7 @@ class PuppetStageScene extends Phaser.Scene {
         this.reflects.splice(i, 1);
         const out = applyParryReflect(this.boss, now);
         this.spirit = Math.min(this.maxSpirit, this.spirit + out.spiritGain);
+        this.bossRecoilAt = now;
         this.bossFlashUntil = now + 130;
         this.coreHitAt = now;
         this.cameras.main.shake(180, 0.01);
@@ -620,10 +849,10 @@ class PuppetStageScene extends Phaser.Scene {
         if (out.brokenThreadId) {
           this.stats.snaps++;
           this.audio.playThreadSnap();
-          this.tipText.setText(out.triggeredStagger ? '彈反炸斷最後一條紅絲！花娘破防啦！' : '靈燈彈反成功！炸斷一條紅絲牽線！');
+          this.dom.stance.textContent = out.triggeredStagger ? '彈反炸斷最後一條紅絲！花娘破防啦！' : '靈燈彈反成功！炸斷一條紅絲牽線！';
         }
         if (out.triggeredPhase2) this.enterPhase2(now);
-        if (this.boss.hp <= 0) this.showEndOverlay(true);
+        if (this.boss.hp <= 0) this.showEnd(true);
       }
     }
   }
@@ -631,11 +860,12 @@ class PuppetStageScene extends Phaser.Scene {
   private updateRibbons(now: number, realMs: number) {
     for (let i = this.ribbons.length - 1; i >= 0; i--) {
       const rb = this.ribbons[i];
-      const elapsed = now - rb.born;
-      const p = Math.min(1, elapsed / rb.windupMs);
-      // 在螢幕下方畫出一道橫掃紅光預警線，越接近出手越粗越亮
-      const y = H - 140;
-      this.fxFront.lineStyle(2 + p * 10, 0xff2b55, 0.25 + p * 0.65).lineBetween(120, y, W - 120, y);
+      const p = Math.min(1, (now - rb.born) / rb.windupMs);
+      const y = H - 150;
+      // 左右兩道紅綾從兩側向中央合攏
+      const reach = p * (W * 0.44);
+      this.fxFront.lineStyle(4 + p * 8, 0xff2b55, 0.35 + p * 0.6).lineBetween(0, y, reach, y);
+      this.fxFront.lineStyle(4 + p * 8, 0xff2b55, 0.35 + p * 0.6).lineBetween(W, y, W - reach, y);
       if (p >= 1 && !rb.resolved) {
         rb.resolved = true;
         this.ribbons.splice(i, 1);
@@ -645,13 +875,13 @@ class PuppetStageScene extends Phaser.Scene {
         if (hit.counted) {
           this.stats.hits++;
           this.cameras.main.shake(170, 0.009);
-          this.feedback.number(W / 2, H - 150, hit.taken, 'player', now);
-          if (this.playerHp <= 0) this.showEndOverlay(false);
+          this.feedback.number(W / 2, y - 10, hit.taken, 'player', now);
+          if (this.playerHp <= 0) this.showEnd(false);
         } else {
           this.stats.guards++;
           this.sfx.play('blocked');
-          this.guardContacts.push({ at: now, x: W / 2, y: H - 140, source: 'ribbon', perfect: false });
-          this.feedback.number(W / 2, H - 150, hit.absorbed, 'ward', now);
+          this.guardContacts.push({ at: now, x: W / 2, y, source: 'ribbon', perfect: false });
+          this.feedback.number(W / 2, y - 10, hit.absorbed, 'ward', now);
         }
       }
     }
@@ -660,10 +890,10 @@ class PuppetStageScene extends Phaser.Scene {
 
 new Phaser.Game({
   type: Phaser.AUTO,
-  parent: 'app',
+  parent: 'game',
   width: W,
   height: H,
-  backgroundColor: '#080507',
+  transparent: true,
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   scene: [PuppetStageScene],
 });
