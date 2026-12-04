@@ -22,6 +22,7 @@ import {
 import { createWard, isBroken, stepWard } from './ward';
 import { connectTouchControls } from './touchControls';
 import { wheelTuning } from './elementWheel';
+import { cycleTarget, defaultElemental, defaultTalisman, keyTarget, resolveThrow, toggleTarget, type ElementalTalisman } from './talismanChoice';
 import { drawCombatSight, type AimTarget } from './combatSight';
 import { drawSoulSeal } from './soulSealFx';
 // [舊代碼備查 2026-12-03] import { drawRibbonStrike, drawRibbonCounter, ribbonCounterPoint, ribbonSlowFactor, rushMs } from './ribbonStrike';
@@ -233,9 +234,13 @@ class NightWatch extends Phaser.Scene {
   private music = new BattleMusic();
   private sfx = new Sfx();
   private spirit = 40;
-  private activeElement: 'fire' | 'thunder' | 'wind' = 'fire';
-  /** 上一種符：觸控輕點換符鈕時切回這一種。開戰預設為雷符，讓第一次輕點就有變化。 */
-  private previousElement: 'fire' | 'thunder' | 'wind' = 'thunder';
+  // [舊代碼備查 2026-12-04] private activeElement: 'fire' | 'thunder' | 'wind' = 'fire';
+  // 可選符種加入鎮魂符（basic），開戰預設改為鎮魂符，見 talismanChoice.ts。
+  private activeElement: TalismanElement = defaultTalisman;
+  // [舊代碼備查 2026-12-04] private previousElement: 'fire' | 'thunder' | 'wind' = 'thunder';
+  // 輕點規則改為「鎮魂符 ↔ 上一次用的元素符」，所以只需記住最後用的元素符。
+  /** 上一次用的元素符：用鎮魂符時輕點換符鈕就切到它。 */
+  private lastElemental: ElementalTalisman = defaultElemental;
   /** 換符扇形選單是否開著。開著時遊戲減速到 wheelTuning.slowFactor，且不能擲符、格擋（ME-06）。 */
   private wheelOpen = false;
   private selectedUltId: UltimateId = 'five_elements_star';
@@ -396,9 +401,10 @@ class NightWatch extends Phaser.Scene {
       wheel: (open) => this.setWheelOpen(open),
       triggerUlt: () => this.tryStartUltimate(),
     });
-    this.input.keyboard?.on('keydown-ONE', () => this.setElement('fire'));
-    this.input.keyboard?.on('keydown-TWO', () => this.setElement('thunder'));
-    this.input.keyboard?.on('keydown-THREE', () => this.setElement('wind'));
+    // [舊代碼備查 2026-12-04] 1／2／3 原本直接指定火、雷、風；現在再按一次同一個鍵會回鎮魂符。
+    this.input.keyboard?.on('keydown-ONE', () => this.setElement(keyTarget(this.activeElement, 'fire')));
+    this.input.keyboard?.on('keydown-TWO', () => this.setElement(keyTarget(this.activeElement, 'thunder')));
+    this.input.keyboard?.on('keydown-THREE', () => this.setElement(keyTarget(this.activeElement, 'wind')));
     this.input.keyboard?.on('keydown-Q', () => this.cycleElement());
     this.input.keyboard?.on('keydown-E', () => this.tryStartUltimate());
     window.addEventListener('blur', () => { if (this.mode === 'fight') this.pause(); });
@@ -511,8 +517,8 @@ class NightWatch extends Phaser.Scene {
     this.difficulty = mode;
     this.whiteLanternPunished = false;
     this.spirit = 40;
-    this.activeElement = 'fire';
-    this.previousElement = 'thunder';
+    this.activeElement = defaultTalisman;
+    this.lastElemental = defaultElemental;
     this.wheelOpen = false;
     this.gesture = createIdleGestureState();
     this.gestureLabels.forEach((lbl) => lbl.setVisible(false));
@@ -943,22 +949,29 @@ class NightWatch extends Phaser.Scene {
     return this.hitsBride(x, y) ? 'body' : 'none';
   }
 
-  private setElement(el: 'fire' | 'thunder' | 'wind') {
+  /** 切換目前選用的符種。選元素符時順便記下來，之後輕點換符鈕就能從鎮魂符直接切回它。 */
+  private setElement(el: TalismanElement) {
     if (this.mode !== 'fight' || this.activeElement === el) return;
-    this.previousElement = this.activeElement;
+    if (el !== 'basic') this.lastElemental = el;
     this.activeElement = el;
     this.showAccent(`切換${TALISMAN_SPECS[el].label}`);
     this.sfx.play('wardRecharge');
   }
 
-  /** 觸控輕點換符鈕：切回上一種符。實戰常在兩種符之間來回，輕點一下就到位。 */
+  /** 觸控輕點換符鈕：用元素符時回鎮魂符，用鎮魂符時切到上一次用的元素符。 */
   private toggleElement() {
-    this.setElement(this.previousElement);
+    this.setElement(toggleTarget(this.activeElement, this.lastElemental));
   }
 
+  /** 鍵盤 Q：鎮魂符 → 火 → 雷 → 風 輪流。 */
   private cycleElement() {
-    const order: Array<'fire' | 'thunder' | 'wind'> = ['fire', 'thunder', 'wind'];
-    this.setElement(order[(order.indexOf(this.activeElement) + 1) % order.length]);
+    // [舊代碼備查 2026-12-04] 舊版只在火、雷、風三種之間輪流。
+    this.setElement(cycleTarget(this.activeElement));
+  }
+
+  /** 目前這一張實際會擲出的符（咒力不夠付元素符時是鎮魂符）。擲符、HUD、準星圓點共用。 */
+  private nextThrow() {
+    return resolveThrow(this.activeElement, this.spirit, (element) => TALISMAN_SPECS[element].spiritCost);
   }
 
   private tryStartUltimate() {
@@ -1033,8 +1046,9 @@ class NightWatch extends Phaser.Scene {
 
   /** 擲出一張符：在發射當下用準星位置判定打到什麼，再分派各自的效果。 */
   private fire() {
-    const chosenSpec = TALISMAN_SPECS[this.activeElement];
-    const element: TalismanElement = this.spirit >= chosenSpec.spiritCost ? this.activeElement : 'basic';
+    // [舊代碼備查 2026-12-04] const element = this.spirit >= chosenSpec.spiritCost ? this.activeElement : 'basic';
+    // 判斷集中到 talismanChoice.ts 的 resolveThrow，HUD 與準星圓點共用同一套規則。
+    const { element } = this.nextThrow();
     const spec = TALISMAN_SPECS[element];
     if (spec.spiritCost > 0) this.spirit = Math.max(0, this.spirit - spec.spiritCost);
 
@@ -1189,7 +1203,9 @@ class NightWatch extends Phaser.Scene {
     } else if (target === 'core' || target === 'body') {
       if (element === 'wind') this.windMarkedUntil = this.timeMs + 4000;
       const rawDamage = shootEnemy(this.boss, target, this.timeMs);
-      let finalDamage = element === 'basic' ? Math.round(rawDamage * 0.72) : rawDamage;
+      // [舊代碼備查 2026-12-04] let finalDamage = element === 'basic' ? Math.round(rawDamage * 0.72) : rawDamage;
+      // 鎮魂符改為全額傷害：它是基礎符，「基礎」體現在沒有特殊效果，不再另外打七折二。
+      let finalDamage = rawDamage;
       if (element === 'fire' && this.timeMs < this.windMarkedUntil && rawDamage > 0) {
         finalDamage = Math.round(rawDamage * 1.6);
         this.windMarkedUntil = -10000;
@@ -1991,21 +2007,22 @@ class NightWatch extends Phaser.Scene {
 
   private updateHud() {
     const ultCost = ULTIMATE_REGISTRY[this.selectedUltId].spiritCost;
-    const spec = this.spirit >= TALISMAN_SPECS[this.activeElement].spiritCost
-      ? TALISMAN_SPECS[this.activeElement]
-      : TALISMAN_SPECS.basic;
+    const next = this.nextThrow();
+    const spec = TALISMAN_SPECS[next.element];
     refreshHud({
       bossHp: this.boss.hp,
       playerHp: this.playerHp,
       ward: this.ward.energy,
       spirit: this.spirit,
-      elementBadge: spec.badge,
+      // 選了元素符但咒力不足時，提示玩家現在擲的是鎮魂符。
+      elementBadge: next.fallback ? `📜 鎮魂符（${TALISMAN_SPECS[this.activeElement].label}咒力不足）` : spec.badge,
       phase: this.boss.phase,
       warding: this.controls.warding,
       held: this.controls.held,
       ultReady: this.spirit >= ultCost && !this.gesture.active,
-      // 換符鈕顯示「實際會擲出的符」：咒力不夠時是聚氣符，玩家一眼看得出為什麼傷害變低。
-      element: spec.id,
+      // [舊代碼備查 2026-12-04] 換符鈕原本顯示實際擲出的符（咒力不夠時是聚氣符）。
+      // 換符鈕顯示「選用中」的符種，而不是實際擲出的；咒力不足時從徽章文字得知。
+      element: this.activeElement,
       ultCharge: this.spirit / ultCost,
     });
   }
@@ -2179,9 +2196,8 @@ class NightWatch extends Phaser.Scene {
       cursor.lineStyle(2, lockColor, 0.88).strokeCircle(x, y, lr);
     }
     const confirmed = !!hit && hit.until > this.timeMs && Math.hypot(x - hit.x, y - hit.y) < 20;
-    // 小圓點顯示「下一張實際會擲出的符」：咒力不夠時會改擲聚氣符，所以和 HUD 一樣先檢查咒力。
-    const nextSpec = this.spirit >= TALISMAN_SPECS[this.activeElement].spiritCost
-      ? TALISMAN_SPECS[this.activeElement] : TALISMAN_SPECS.basic;
+    // 小圓點顯示「下一張實際會擲出的符」：選了元素符但咒力不夠時會改擲鎮魂符，所以和 HUD 共用 nextThrow()。
+    const nextSpec = TALISMAN_SPECS[this.nextThrow().element];
     drawCombatSight(cursor, this.throwOrigin(kick), this.aim, aimTarget,
       !this.controls.warding && (this.controls.held || this.timeMs < this.aimGuideUntil), confirmed, nextSpec.color);
   }

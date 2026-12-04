@@ -55,8 +55,11 @@ export const TALISMAN_SPECS: Record<TalismanElement, TalismanSpec> = {
   },
   basic: {
     id: 'basic',
-    label: '聚氣符',
-    badge: '📜 聚氣符（咒力低）',
+    // [舊代碼備查 2026-12-04] label: '聚氣符', badge: '📜 聚氣符（咒力低）',
+    // 聚氣符只在咒力不足時自動出現、傷害七成二，玩家無法主動選。2026-12-04 恢復為可主動選的「鎮魂符」：
+    // 開戰預設、不耗咒力、全額傷害、沒有特殊效果；咒力不足時元素符也改擲它（ME-03、ME-06）。
+    label: '鎮魂符',
+    badge: '📜 鎮魂符 [Q]',
     spiritCost: 0,
     cooldownMs: 210,
     shieldMultiplier: 0.72,
