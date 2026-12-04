@@ -20,7 +20,12 @@ export interface RigState {
 
 const RIG_SIZES: Record<string, { w: number; h: number }> = {
   'maiden-p1': { w: 573, h: 768 },
+  'maiden-p1-raise': { w: 478, h: 768 },
+  'maiden-p1-strike': { w: 585, h: 768 },
+  'maiden-p1-recover': { w: 373, h: 768 },
+  'maiden-recoil': { w: 482, h: 768 },
   'maiden-p2': { w: 515, h: 768 },
+  'maiden-rage': { w: 594, h: 768 },
 };
 
 export class PuppetLiveRig {

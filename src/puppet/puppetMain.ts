@@ -162,7 +162,12 @@ class PuppetStageScene extends Phaser.Scene {
   preload() {
     this.load.image('puppet-bg', 'assets/puppet/puppet-stage-bg.png');
     this.load.image('maiden-p1', 'assets/puppet/paper-maiden-phase1.png');
+    this.load.image('maiden-p1-raise', 'assets/puppet/paper-maiden-p1-raise.png');
+    this.load.image('maiden-p1-strike', 'assets/puppet/paper-maiden-p1-strike.png');
+    this.load.image('maiden-p1-recover', 'assets/puppet/paper-maiden-p1-recover.png');
+    this.load.image('maiden-recoil', 'assets/puppet/paper-maiden-recoil.png');
     this.load.image('maiden-p2', 'assets/puppet/paper-maiden-phase2.png');
+    this.load.image('maiden-rage', 'assets/puppet/paper-maiden-rage.png');
   }
 
   create() {
@@ -352,6 +357,11 @@ class PuppetStageScene extends Phaser.Scene {
     } else {
       this.stageState = 'battle';
       this.dom.panel.hidden = true;
+    const defeatedArt = document.getElementById('defeated-art') as HTMLImageElement | null;
+    if (defeatedArt) {
+      defeatedArt.hidden = true;
+      defeatedArt.style.display = 'none';
+    }
       const screenOn = this.dom.play.classList.contains('screen-controls');
       this.dom.touchControls.hidden = !screenOn;
     }
@@ -403,6 +413,11 @@ class PuppetStageScene extends Phaser.Scene {
     this.audio.startBgm(() => this.boss.phase);
 
     this.dom.panel.hidden = true;
+    const defeatedArt = document.getElementById('defeated-art') as HTMLImageElement | null;
+    if (defeatedArt) {
+      defeatedArt.hidden = true;
+      defeatedArt.style.display = 'none';
+    }
     this.dom.bossHud.hidden = false;
     this.dom.hud.hidden = false;
     this.dom.keys.hidden = false;
@@ -426,6 +441,11 @@ class PuppetStageScene extends Phaser.Scene {
     this.dom.keys.hidden = true;
     this.dom.touchControls.hidden = true;
     this.dom.panel.hidden = false;
+    const defeatedArt = document.getElementById('defeated-art') as HTMLImageElement | null;
+    if (defeatedArt) {
+      defeatedArt.hidden = !win;
+      defeatedArt.style.display = win ? 'block' : 'none';
+    }
     this.dom.title.textContent = win ? '紅絲盡斷 · 鎮魂成功' : '燈滅魂散 · 敗走紙紮坊';
     this.dom.desc.innerHTML =
       `${puppetDifficultyModes[this.difficulty].label}　｜　用時 ${sec} 秒　｜　斷線 ${this.stats.snaps}　｜　彈反靈燈 ${this.stats.parries}<br>`
@@ -551,6 +571,28 @@ class PuppetStageScene extends Phaser.Scene {
     return { target: 'none' };
   }
 
+  /** 依據花娘當前受創、施法進度與階段，選擇對應的關鍵幀立繪。 */
+  private resolvePoseKey(now: number): string {
+    if (now - this.bossRecoilAt < 340) return 'maiden-recoil';
+    if (this.boss.phase === 1) {
+      if (now < this.castAnimUntil) {
+        const p = (now - this.castAnimStart) / Math.max(1, this.castAnimUntil - this.castAnimStart);
+        if (p < 0.38) return 'maiden-p1-raise';
+        if (p < 0.72) return 'maiden-p1-strike';
+        return 'maiden-p1-recover';
+      }
+      if (now < this.boss.staggerUntil) return 'maiden-recoil';
+      return 'maiden-p1';
+    }
+    if (now < this.castAnimUntil) {
+      const p = (now - this.castAnimStart) / Math.max(1, this.castAnimUntil - this.castAnimStart);
+      if (p < 0.45) return 'maiden-rage';
+      if (p < 0.8) return 'maiden-p1-strike';
+      return 'maiden-p2';
+    }
+    return 'maiden-p2';
+  }
+
   update(time: number, delta: number) {
     this.fxBack.clear();
     this.fxFront.clear();
@@ -589,7 +631,15 @@ class PuppetStageScene extends Phaser.Scene {
       now < this.castAnimUntil
         ? Math.sin(((now - this.castAnimStart) / Math.max(1, this.castAnimUntil - this.castAnimStart)) * Math.PI)
         : 0;
-    this.rig.setTint(now < this.bossFlashUntil ? 0xffd2b8 : undefined);
+    const poseKey = this.resolvePoseKey(now);
+    this.rig.setTexture(poseKey);
+    const tint =
+      now < this.bossFlashUntil
+        ? 0xffd2b8
+        : this.boss.phase === 2 && poseKey === 'maiden-p1-strike'
+          ? 0xffb8c6
+          : undefined;
+    this.rig.setTint(tint);
     this.rig.update({
       now,
       centerX: this.bossCenterX,
