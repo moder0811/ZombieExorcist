@@ -1992,13 +1992,20 @@ class NightWatch extends Phaser.Scene {
     // 胸部晃動要靠變形網格顯示：彈簧還在擺、而且不是鈴擊姿勢圖或怒喝立繪蓋在上面時，才切到網格。
     const jiggleOffset = this.jiggle.step(step);
     const bellCovering = move === 'bell' || this.timeMs - this.bellRecoverAt < 300;
-    const jiggling = fanService && this.jiggle.active() && !bellCovering && move !== 'rage';
+    const canDeform = fanService && !bellCovering && move !== 'rage';
+    const phaseTwoMotion = canDeform && this.boss.phase === 2;
+    const jiggling = canDeform && this.jiggle.active();
+    const chestMotion = phaseTwoMotion ? {
+      x: jiggleOffset.x * 1.45 + Math.sin(t * 7) * 2.2,
+      y: jiggleOffset.y * 1.45 + Math.sin(t * 10) * (move === 'ribbon' ? 5 : 3),
+    } : jiggling ? jiggleOffset : undefined;
     // [舊代碼備查 2026-12-04] const drawRig = this.liveRigs.length > 0 && liveCastActive(elapsed);
-    const drawRig = this.liveRigs.length > 0 && (liveCastActive(elapsed) || jiggling);
+    const drawRig = this.liveRigs.length > 0 && !bellCovering && move !== 'rage'
+      && (liveCastActive(elapsed) || chestMotion !== undefined);
     this.bossSprite.setVisible(!drawRig);
     // [舊代碼備查 2026-12-04] rig.draw(this.bossSprite, elapsed, drawRig && index === Number(this.boss.seal === 0), blend, flinch)
     this.liveRigs.forEach((rig, index) => rig.draw(this.bossSprite, elapsed, drawRig && index === Number(this.boss.seal === 0), blend, flinch,
-      jiggling ? jiggleOffset : undefined));
+      chestMotion, phaseTwoMotion ? 0.5 : 0));
     this.updateBellPose();
     this.updateRagePose();
     this.draw(t);
@@ -2049,10 +2056,36 @@ class NightWatch extends Phaser.Scene {
       c.core.setTint(isP2 ? 0xf5d0fe : 0xffd9a0).setAlpha(0.45 * k).setDisplaySize(120 * k, 135 * k)
         .setX(c.outer.x + (k - 0.95) * 6);
     }
-    if (this.mode === 'fight') {
-      const auraColor = this.script.move === 'charge' ? 0xd946ef : isP2 ? 0xef4444 : teal;
+    if (this.mode === 'fight' && !this.defeatAnimating) {
+      if (isP2) {
+        this.drawPhaseTwoAura(lg, t);
+        return;
+      }
+      const auraColor = this.script.move === 'charge' ? 0xd946ef : teal;
       lg.fillStyle(auraColor, (this.script.move === 'charge' ? 0.18 : 0.07) * flicker)
         .fillCircle(this.bossSprite.x, this.bossSprite.y - 240, 175);
+    }
+  }
+
+  private drawPhaseTwoAura(fx: Phaser.GameObjects.Graphics, t: number) {
+    const { x, y } = this.bossSprite;
+    for (let i = 0; i < 9; i++) {
+      const drift = (t * 0.48 + i / 9) % 1;
+      const side = i % 2 === 0 ? -1 : 1;
+      const baseX = x + side * (70 + 58 * Math.sin(i * 2.4 + drift * Math.PI));
+      const baseY = y - 35 - drift * 415;
+      const opacity = Math.sin(drift * Math.PI);
+      const color = i % 3 === 0 ? 0xee2558 : 0x8738c8;
+      for (let layer = 0; layer < 2; layer++) {
+        fx.lineStyle(layer === 0 ? 19 : 5, color, opacity * (layer === 0 ? 0.09 : 0.3));
+        fx.beginPath().moveTo(baseX, baseY);
+        for (let step = 1; step <= 8; step++) {
+          const fade = step / 8;
+          const wave = Math.sin(fade * 4.5 + t * 3.6 + i) - Math.sin(t * 3.6 + i);
+          fx.lineTo(baseX + wave * 32 + side * fade * 26, baseY - fade * 103);
+        }
+        fx.strokePath();
+      }
     }
   }
 

@@ -43,12 +43,12 @@
   align-items: end;
   background:
     linear-gradient(180deg, rgba(16, 8, 14, 0.08) 0%, rgba(16, 8, 14, 0.35) 54%, rgba(9, 13, 13, 0.94) 84%),
-    url('art/ghost-bride-defeated-front.webp') center 15% / cover no-repeat;
+    url('/art/ghost-bride-defeated-front.webp') center 15% / cover no-repeat;
 }
 #panel.win-panel.win-rear {
   background:
     linear-gradient(180deg, rgba(16, 8, 14, 0.08) 0%, rgba(16, 8, 14, 0.35) 54%, rgba(9, 13, 13, 0.94) 84%),
-    url('art/ghost-bride-defeated-rear.webp') center 15% / cover no-repeat;
+    url('/art/ghost-bride-defeated-rear.webp') center 15% / cover no-repeat;
 }
 #win-view { margin: .65em 0 0 .45em; border: 1px solid #cabca380; background: #101817d9; color: #f3e3c3; padding: .64em .85em; font-size: clamp(12px, 1.4vw, 16px); }
 /* [舊代碼備查 2026-12-04] #touch-aim.dragging, .touch-actions button[aria-pressed=true] { border-color: #ffee9f; background: #927449e8; } */

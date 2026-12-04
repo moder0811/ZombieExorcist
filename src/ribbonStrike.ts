@@ -22,23 +22,23 @@ const depthDark = 0x1c0a12;
 const target: Point = { x: 640, y: 360 };
 
 /**
- * 紅綢頭的半寬 = 袖口半徑 r × 這個比例。r 仍沿用「近大遠小」的算法（子彈時間 225→265 px），
- * 0.28 讓子彈時間的綢頭寬約 125–150 px，約是舊版（約 66 px）的兩倍。
+ * 紅綢頭的半寬 = 袖口半徑 r × 這個比例。子彈時間內半徑約 254→300 px，
+ * 0.28 讓這段的綢頭寬約 142–168 px。
  * 實跑試過 0.62（像一整片布幕）與 0.4（像一塊木板），都不像綢帶。
  */
 export const ribbonHeadScale = 0.28;
 
 /**
- * 「無效」擋板半徑 = r × 這個比例（約 110–130 px）。比綢頭寬一點，蓋住弱點圈繞行的範圍（圓心最遠偏移約 74 px），
+ * 「無效」擋板半徑 = r × 這個比例（約 127–150 px）。比綢頭寬一點，蓋住弱點圈繞行的範圍，
  * 打在紅綢頭附近但沒中弱點都算擋掉，不會穿過去打到新娘。
  */
 export const ribbonShieldScale = 0.5;
 /** 袖口在新娘身邊時的半徑（像素）。 */
 const baseRadius = 18;
-/** 逼近結束時的「距離」。半徑 = baseRadius / z，z 越小越近越大；0.08 → 約 225 px。 */
-const nearZ = 0.08;
-/** 子彈時間內再往前壓一點，最後到 0.068 → 約 265 px，直徑約佔畫面高度七成。 */
-const finalZ = 0.068;
+/** 逼近結束時的「距離」。半徑 = baseRadius / z，z 越小越近越大。 */
+const nearZ = 0.071;
+/** 子彈時間結束時的距離，袖口半徑約 300 px。 */
+const finalZ = 0.06;
 
 /**
  * 算出袖口目前的位置與半徑。
@@ -55,17 +55,17 @@ export function cuffAt(start: Point, stage: RibbonStage, progress: number, now: 
     const z = 1 - (1 - nearZ) * progress;
     // 位置也用「深度」來插值：遠的時候貼著新娘，近的時候才快速衝到畫面中央。
     const pull = (1 - z) / (1 - nearZ);
-    const sway = Math.sin(progress * Math.PI) * 60;
+    const sway = Math.sin(progress * Math.PI) * 42;
     return {
       x: start.x + (target.x - start.x) * pull + sway,
-      y: start.y - 22 + (target.y - start.y + 22) * pull - Math.sin(progress * Math.PI) * 40,
+      y: start.y - 22 + (target.y - start.y + 22) * pull - Math.sin(progress * Math.PI) * 24,
       r: baseRadius / z,
     };
   }
   const z = nearZ - (nearZ - finalZ) * progress;
   return {
-    x: target.x + Math.sin(t * 2.3) * 10,
-    y: target.y + Math.sin(t * 3.1) * 7,
+    x: target.x + Math.sin(t * 2.3) * 6,
+    y: target.y + Math.sin(t * 3.1) * 4,
     r: baseRadius / z,
   };
 }

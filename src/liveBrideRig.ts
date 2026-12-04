@@ -55,8 +55,9 @@ function blend(a: Point, b: Point, weight: number): Point {
 /**
  * 胸部晃動（EN-01）：兩側各以中心點算權重 w = (1 − d²)²（d = 距離 ÷ 半徑），越靠中心跟著位移越多、邊緣平滑歸零，
  * 不會在衣服邊緣撕出硬邊。兩側用同一個彈簧位移，右側小一點（× 0.85），看起來不像整塊同步移動。
+ * fullness 由兩側中心向外推網格，沿用相同權重，讓服裝邊緣維持原位。
  */
-export function jiggleOffset(p: Point, index: number, jiggle: Point): Point {
+export function jiggleOffset(p: Point, index: number, jiggle: Point, fullness = 0): Point {
   const zone = chestZones[index === 0 ? 'veiled' : 'unveiled'];
   let x = 0;
   let y = 0;
@@ -64,8 +65,8 @@ export function jiggleOffset(p: Point, index: number, jiggle: Point): Point {
     const d2 = ((p.x - c.x) ** 2 + (p.y - c.y) ** 2) / zone.radius ** 2;
     if (d2 >= 1) return;
     const w = (1 - d2) ** 2 * (side === 0 ? 1 : 0.85);
-    x += jiggle.x * w;
-    y += jiggle.y * w;
+    x += (jiggle.x + (p.x - c.x) * fullness) * w;
+    y += (jiggle.y + (p.y - c.y) * fullness) * w;
   });
   return { x, y };
 }
@@ -154,7 +155,7 @@ export class LiveBrideRig {
    * 依出招時間與晃動位移更新網格。jiggle 是胸部彈簧位移（網格單位），沒有晃動時傳 undefined。
    * [舊代碼備查 2026-12-04] draw(sprite, elapsed, visible, strength = 1, flinch = 0)：多了 jiggle 參數，其餘不變。
    */
-  draw(sprite: Phaser.GameObjects.Image, elapsed: number, visible: boolean, strength = 1, flinch = 0, jiggle?: Point) {
+  draw(sprite: Phaser.GameObjects.Image, elapsed: number, visible: boolean, strength = 1, flinch = 0, jiggle?: Point, fullness = 0) {
     this.mesh.setVisible(visible);
     if (!visible) return;
     this.mesh.setPosition(sprite.x, sprite.y).setRotation(sprite.rotation);
@@ -166,7 +167,7 @@ export class LiveBrideRig {
     for (const { vertex, point } of this.bound) {
       const moved = skin(point, this.pose, angles, flinch);
       if (jiggle) {
-        const j = jiggleOffset(point, this.index, jiggle);
+        const j = jiggleOffset(point, this.index, jiggle, fullness);
         moved.x += j.x;
         moved.y += j.y;
       }
