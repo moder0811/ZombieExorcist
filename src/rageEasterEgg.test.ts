@@ -100,8 +100,8 @@ describe('百鬼迎親時間軸', () => {
     expect(paradeLead).toBe(paradeTiming.roarMs + paradeTiming.summonMs + paradeTiming.counterRealMs * paradeTiming.slowFactor);
   });
 
-  it('分段：實際 4.5 秒的子彈時間換算正確', () => {
-    expect(paradeCounterGameMs).toBe(1125);
+  it('分段：實際 5.8 秒的子彈時間換算正確', () => {
+    expect(paradeCounterGameMs).toBe(1450);
     expect(paradeStage(paradeLead)?.stage).toBe('roar');
     expect(paradeStage(paradeCounterGameMs + 1)?.stage).toBe('summon');
     const c = paradeStage(paradeCounterGameMs / 2)!;
@@ -146,14 +146,14 @@ describe('百鬼迎親：貼臉與撞鏡頭', () => {
 
 // 2026-12-04 新增：製作者反映「打倒兩個，剩下的三個都一口氣飛過了」，改成逐一來襲。
 describe('百鬼迎親：逐一來襲', () => {
-  it('抵達時間相隔 880 ms，最後一次撞擊在子彈時間內播完', () => {
+  it('抵達時間相隔 1200 ms，最後一次撞擊在子彈時間內播完', () => {
     const arrivals = paradeLayout.map((_, i) => paradeArrivalMs(i));
-    expect(arrivals).toEqual([1450, 2330, 3210, 4090]);
+    expect(arrivals).toEqual([1750, 2950, 4150, 5350]);
     for (let i = 1; i < arrivals.length; i++) expect(arrivals[i] - arrivals[i - 1]).toBe(paradeSchedule.gapMs);
     expect(arrivals[arrivals.length - 1] + paradeCrash.durationMs).toBeLessThan(paradeTiming.counterRealMs);
   });
 
-  it('任何時刻最多只有一個目標進入最後 880 ms 的衝刺', () => {
+  it('任何時刻最多只有一個目標進入最後 1200 ms 的衝刺', () => {
     for (let ms = 0; ms <= paradeTiming.counterRealMs; ms += 10) {
       const rushing = paradeLayout.filter((_, i) => {
         const left = paradeArrivalMs(i) - ms;
@@ -165,7 +165,7 @@ describe('百鬼迎親：逐一來襲', () => {
 
   it('同樣 200 ms，目標快抵達時移動得更少', () => {
     const at = (ms: number) => paradeFlight(0, ms / paradeTiming.counterRealMs).t;
-    expect(at(1450) - at(1250)).toBeLessThan(at(400) - at(200));
+    expect(at(1750) - at(1550)).toBeLessThan((at(400) - at(200)) / 3);
   });
 
   it('還沒輪到的目標在邊緣待命：大小維持 46 px、光圈滿格', () => {

@@ -105,7 +105,7 @@ export function createJiggle(omega = 16, zeta = 0.16, maxOffset = 14) {
  * 怒喝 roarMs → 召喚 summonMs（隊伍出現在畫面邊緣）→ 子彈時間（實際 counterRealMs、遊戲速度 slowFactor）。
  * 子彈時間結束時還沒射落的目標，每個扣 missDamage 氣血。
  */
-export const paradeTiming = { roarMs: 900, summonMs: 500, counterRealMs: 4500, slowFactor: 0.25, missDamage: 8 };
+export const paradeTiming = { roarMs: 900, summonMs: 500, counterRealMs: 5800, slowFactor: 0.25, missDamage: 8 };
 export const paradeCounterGameMs = paradeTiming.counterRealMs * paradeTiming.slowFactor;
 export const paradeLead = paradeTiming.roarMs + paradeTiming.summonMs + paradeCounterGameMs;
 
@@ -150,7 +150,7 @@ export function paradeCrashFrame(age: number) {
  * 要求「個別飛過來的要有時間差，這樣才能一一打倒」。
  * 四個目標各自飛 flightMs，抵達時間每隔 gapMs 一個。最後一次撞擊演出在子彈時間結束前播完。
  */
-export const paradeSchedule = { firstArriveMs: 1450, gapMs: 880, flightMs: 1450 };
+export const paradeSchedule = { firstArriveMs: 1750, gapMs: 1200, flightMs: 1750 };
 
 /** 第 i 個目標的抵達時間（子彈時間開始後的實際毫秒）。 */
 export function paradeArrivalMs(i: number) {
@@ -167,7 +167,7 @@ export function paradeFlight(i: number, counterProgress: number) {
   const arrive = paradeArrivalMs(i);
   const elapsed = Math.min(1, Math.max(0, (nowMs - (arrive - paradeSchedule.flightMs)) / paradeSchedule.flightMs));
   // 接近玩家時放慢位移，讓目標在近處保留較長的瞄準時間。
-  const t = 1 - (1 - elapsed) ** 1.45;
+  const t = 1 - (1 - elapsed) ** 2.1;
   return { t, life: Math.min(1, Math.max(0, (arrive - nowMs) / paradeSchedule.flightMs)), arrived: nowMs >= arrive };
 }
 

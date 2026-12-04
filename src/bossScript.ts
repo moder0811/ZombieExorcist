@@ -78,7 +78,7 @@ export const sequences: Record<Phase, readonly Move[]> = {
 export const scriptTiming = {
   firstMoveMs: 1350,
   recoveryMs: { 1: 1820, 2: 1180 } as Record<Phase, number>,
-  lanternFlightMs: { 1: 1550, 2: 1450 } as Record<Phase, number>,
+  lanternFlightMs: { 1: 1550, 2: 1650 } as Record<Phase, number>,
   interruptRecoveryMs: 2400,
   ribbonKnockbackRecoveryMs: 2200,
   turnMs: 1350,

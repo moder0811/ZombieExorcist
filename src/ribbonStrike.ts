@@ -76,6 +76,11 @@ export function weakPointAt(cuff: Cuff, now: number): Point {
   return { x: cuff.x + Math.cos(t * 5.2) * cuff.r * 0.28, y: cuff.y + Math.sin(t * 4.1) * cuff.r * 0.2 };
 }
 
+/** 紅袖反擊圈與命中半徑一起放大，從盤據在遠處到貼近鏡頭。 */
+export function ribbonHitRadius(progress: number, touch: boolean) {
+  return (touch ? 66 : 50) * (1 + 0.55 * progress);
+}
+
 // [舊代碼備查 2026-12-03] 以下三個函式是「袖口正對鏡頭」版的畫法：袖筒帶、波浪橢圓、袖口開口。
 // 換掉原因：袖口內側填了近黑的洞口（depthDark，約袖口一半大），子彈時間時畫面中央是約 250 px 的黑洞，
 // 製作者實玩以為是沙蟲。改回舊版「紅綢」的三角形帶畫法（drawRibbonBand），規則不變。
@@ -238,20 +243,20 @@ function drawRibbonBand(fx: Phaser.GameObjects.Graphics, start: Point, cuff: Cuf
 }
 
 /**
- * 子彈時間的弱點圈，改回舊版反擊圈的樣子：外圈隨時間由大縮到判定大小、顏色由青綠轉紅；
- * 內側細圈標出判定範圍，再內一圈分段顯示已打中幾下。
+ * 子彈時間的弱點圈由青綠轉紅，內圈分段顯示已打中的次數。
+ * 百鬼迎親使用縮小的倒數外圈，紅袖的外圈直接標出逐漸擴大的命中範圍。
  * timeLeft 為 0–1，hits / needed 為已打中與需要的次數，radius 是判定半徑（觸控模式較大）。
  * 顏色公式沿用舊版：紅 110→255、綠 228→77、藍固定 111，剩餘時間越少越紅。
  */
 export function drawWeakPoint(
-  fx: Phaser.GameObjects.Graphics, p: Point, timeLeft: number, hits: number, needed: number, radius: number, _now: number,
+  fx: Phaser.GameObjects.Graphics, p: Point, timeLeft: number, hits: number, needed: number, radius: number, shrinkOuter = true,
 ) {
   const life = Math.max(0, Math.min(1, timeLeft));
   const red = Math.round(110 + (1 - life) * 145);
   const green = Math.round(228 - (1 - life) * 151);
   const color = (red << 16) + (green << 8) + 111;
   // 外圈最小縮到判定半徑本身，不會比能打中的範圍還小，避免玩家以為圈外打不到。
-  const outer = radius * (1 + 0.65 * life);
+  const outer = shrinkOuter ? radius * (1 + 0.65 * life) : radius;
   fx.fillStyle(0xfff3c4, 0.14).fillCircle(p.x, p.y, radius);
   fx.lineStyle(7, 0x28131c, 0.87).strokeCircle(p.x, p.y, outer);
   fx.lineStyle(3.6, color, 0.98).strokeCircle(p.x, p.y, outer);

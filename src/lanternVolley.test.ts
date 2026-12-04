@@ -8,9 +8,9 @@ describe('一紅一白', () => {
   it('一階單盞；二階固定雙燈同時出發、白燈晚 320 ms 抵達', () => {
     expect(createLanternVolley(640, 160, 1, 1000, 1280).white).toBeUndefined();
     const { red, white } = createLanternVolley(640, 160, 2, 1000, 1280);
-    expect(red.duration).toBe(1450);
+    expect(red.duration).toBe(1650);
     expect(white?.born).toBe(red.born);
-    expect(white?.duration).toBe(1770);
+    expect(white?.duration).toBe(1970);
   });
 
   it('雙燈會交換左右位置，交會時仍留有至少 80 px 的辨認空間', () => {
@@ -32,9 +32,10 @@ describe('一紅一白', () => {
     const { red, white } = createLanternVolley(640, 160, 2, 0, 1280);
     expect(volleyTimeScale(1300, single)).toBe(1);
     expect(volleyTimeScale(900, red, white)).toBe(1);
-    expect(volleyTimeScale(1000, red, white)).toBe(0.55);
-    expect(volleyTimeScale(1500, undefined, white)).toBe(0.55);
-    expect(volleyTimeScale(1770, undefined, white)).toBe(1);
+    expect(volleyTimeScale(1000, red, white)).toBeLessThan(1);
+    expect(volleyTimeScale(1450, red, white)).toBeLessThan(volleyTimeScale(1000, red, white));
+    expect(volleyTimeScale(1969, undefined, white)).toBeCloseTo(0.34);
+    expect(volleyTimeScale(1970, undefined, white)).toBe(1);
     expect(lanternAimRadii(red, red.duration * 0.75).x)
       .toBeGreaterThan(lanternAimRadii(single, single.duration * 0.75).x + 15);
   });

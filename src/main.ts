@@ -28,7 +28,7 @@ import { drawSoulSeal } from './soulSealFx';
 // [舊代碼備查 2026-12-03] import { drawRibbonStrike, drawRibbonCounter, ribbonCounterPoint, ribbonSlowFactor, rushMs } from './ribbonStrike';
 // 換掉原因：紅綢改版為紅袖逼近，分段與數值移到 bossScript.ribbonTiming，繪製改用下面這組函式。
 import {
-  cuffAt, drawRedVignette, drawRibbonFailFlash, drawRibbonShatter, drawRibbonSleeve, drawWeakPoint, ribbonHeadScale, ribbonShieldScale, weakPointAt,
+  cuffAt, drawRedVignette, drawRibbonFailFlash, drawRibbonShatter, drawRibbonSleeve, drawWeakPoint, ribbonHeadScale, ribbonHitRadius, ribbonShieldScale, weakPointAt,
   type RibbonShatter,
 } from './ribbonStrike';
 import { BattleMusic } from './battleMusic';
@@ -841,7 +841,7 @@ class NightWatch extends Phaser.Scene {
         // 子彈時間的光圈：沿用紅袖弱點圈，外圈隨剩餘時間縮小、青綠轉紅；內圈就是命中範圍。
         if (now?.stage === 'counter') {
           // [舊代碼備查 2026-12-04] 外圈用整招剩餘時間 now.realLeftMs / counterRealMs，六個圈一起縮。改成各自離抵達還剩多少。
-          drawWeakPoint(top, t, paradeFlight(i, now.progress).life, 0, 1, paradeHitRadius(t.size, touch), this.realMs);
+          drawWeakPoint(top, t, paradeFlight(i, now.progress).life, 0, 1, paradeHitRadius(t.size, touch));
         }
         return;
       }
@@ -889,7 +889,8 @@ class NightWatch extends Phaser.Scene {
 
   /** 弱點圈判定半徑：觸控瞄準比滑鼠粗，所以觸控模式放大。 */
   private ribbonRadius() {
-    return document.body.classList.contains('screen-controls') ? 66 : 50;
+    const now = this.ribbonNow();
+    return ribbonHitRadius(now?.stage === 'counter' ? now.progress : 0, document.body.classList.contains('screen-controls'));
   }
 
   /** 擊破紅袖（打滿弱點或大招震碎）：碎片演出、新娘踉蹌、給較長的破綻。 */
@@ -2120,7 +2121,7 @@ class NightWatch extends Phaser.Scene {
       const weak = this.ribbonTarget();
       if (weak) {
         drawWeakPoint(fx, weak, ribbonNow.realLeftMs / ribbonTiming.counterRealMs, this.ribbonHits,
-          ribbonTiming.breakHits, this.ribbonRadius(), this.realMs);
+          ribbonTiming.breakHits, this.ribbonRadius(), false);
         // 倒數用實際時間顯示到小數一位；每過一秒字放大一下再縮回。
         const left = ribbonNow.realLeftMs / 1000;
         const beat = 1 - (left % 1);

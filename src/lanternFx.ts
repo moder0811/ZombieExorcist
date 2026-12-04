@@ -30,7 +30,7 @@ export function lanternPath(orb: Orb, progress: number, width: number, height: n
   const distance = 0.7 * progress + 0.3 * progress ** 3;
   // 交旋幅度在起終點歸零，兩燈交叉時用高度差保留辨認空間。
   const orbit = (orb.orbitSide ?? 0) * Math.sin(Math.PI * progress);
-  const angle = 2 * Math.PI * progress;
+  const angle = Math.PI + (progress - 0.5) * 1.7 * Math.PI;
   return {
     // [舊代碼備查 2026-12-04] x: orb.fromX + (width / 2 - orb.fromX) * distance,（落點固定在正中央）
     x: orb.fromX + ((orb.toX ?? width / 2) - orb.fromX) * distance + orbit * 165 * Math.cos(angle),

@@ -19,8 +19,8 @@ import { scriptTiming, type Phase } from './bossScript';
  */
 export const lanternTuning = {
   whiteStaggerMs: 320,
-  nearProgress: 0.65,
-  nearSlowFactor: 0.55,
+  nearProgress: 0.56,
+  nearSlowFactor: 0.34,
   shardFlightMs: { 1: 900, 2: 700 } as Record<Phase, number>,
   shardStaggerMs: 400,
   shardDamage: 6,
@@ -29,11 +29,15 @@ export const lanternTuning = {
   whiteGuardSpirit: 8,
 };
 
-/** 只有二階交旋雙燈在最後 35% 路程觸發慢動作。 */
+/** 雙燈的近身段逐漸減速。有兩盞在場時，以最接近的燈為準。 */
 export function volleyTimeScale(now: number, red?: Orb, white?: Orb) {
-  const near = (orb?: Orb) => orb?.orbitSide !== undefined
-    && now >= orb.born + orb.duration * lanternTuning.nearProgress && now < orb.born + orb.duration;
-  return near(red) || near(white) ? lanternTuning.nearSlowFactor : 1;
+  const scale = (orb?: Orb) => {
+    if (orb?.orbitSide === undefined || now >= orb.born + orb.duration) return 1;
+    const progress = (now - orb.born) / orb.duration;
+    const near = Math.max(0, (progress - lanternTuning.nearProgress) / (1 - lanternTuning.nearProgress));
+    return 1 - near * (1 - lanternTuning.nearSlowFactor);
+  };
+  return Math.min(scale(red), scale(white));
 }
 
 /** 紅白雙燈共用的瞄準範圍，描邊與命中判定使用相同半徑。 */
