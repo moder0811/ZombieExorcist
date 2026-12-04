@@ -58,7 +58,7 @@ export class PuppetLiveRig {
       for (let c = 0; c <= cols; c++) {
         const u = c / cols;
         const px = u * this.texW;
-        points.push(px - this.texW / 2, this.texH - py);
+        points.push(px - this.texW / 2, this.texH / 2 - py);
         uv.push(u, v);
       }
     }
@@ -76,12 +76,12 @@ export class PuppetLiveRig {
     this.mesh.addVertices(points, uv, indices);
     this.mesh.ignoreDirtyCache = true;
 
-    this.bound = this.mesh.vertices.map((vertex, idx) => ({
+    this.bound = this.mesh.vertices.map((vertex) => ({
       vertex,
-      u: uv[idx * 2],
-      v: uv[idx * 2 + 1],
-      bx: points[idx * 2],
-      by: points[idx * 2 + 1],
+      u: vertex.u,
+      v: vertex.v,
+      bx: vertex.x,
+      by: vertex.y,
     }));
   }
 
