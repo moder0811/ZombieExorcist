@@ -23,10 +23,10 @@ const target: Point = { x: 640, y: 360 };
 
 /**
  * 紅綢頭的半寬 = 袖口半徑 r × 這個比例。子彈時間內半徑約 254→300 px，
- * 0.28 讓這段的綢頭寬約 142–168 px。
+ * 0.35 讓這段的綢頭寬約 177–210 px。
  * 實跑試過 0.62（像一整片布幕）與 0.4（像一塊木板），都不像綢帶。
  */
-export const ribbonHeadScale = 0.28;
+export const ribbonHeadScale = 0.35;
 
 /**
  * 「無效」擋板半徑 = r × 這個比例（約 127–150 px）。比綢頭寬一點，蓋住弱點圈繞行的範圍，
@@ -185,19 +185,18 @@ export function drawRibbonSleeve(
 }
 
 /**
- * 紅綢本體：沿「肩膀 → 綢頭」的彎曲路徑切成 18 段，每段用兩個三角形拼成一截布帶（triangle strip，三角形帶）。
+ * 紅綢本體：沿「肩膀 → 綢頭」的彎曲路徑切成 24 段，每段用兩個三角形拼成一截布帶（triangle strip，三角形帶）。
  * 路徑是二次貝茲曲線：肩膀 → 往畫面右上甩出去的控制點 → 綢頭（畫面中央）。新娘站在畫面中間，肩膀離中央很近，
  * 走直線的話紅綢只有一小截、會被畫成一面盾牌；繞一個大弧，紅綢才拉得夠長、看得出是甩過來的布。
- * 寬度越靠綢頭越寬（k^1.5 × 單調上升的 taper），綢頭最寬，代表最靠近鏡頭。
+ * 布帶往綢頭加寬，最寬處貼近畫面中央。
  * 中線補一條較亮的布褶色、一側描金邊；再加垂直於路徑的波動，讓子彈時間裡的紅綢還在飄。
  * 自學關鍵字：二次貝茲曲線（quadratic Bézier）、triangle strip、法向量（normal，路徑方向轉 90 度）、taper。
  */
 function drawRibbonBand(fx: Phaser.GameObjects.Graphics, start: Point, cuff: Cuff, now: number) {
   const segments = 24;
   const tail = 0.12;
-  // 綢頭畫過袖口中心一小段（曲線延伸到 k = 1.12），弱點圈繞著中心轉時大多落在布上。
-  // 試過 1.3：延伸段沿切線直直伸出去，整條紅綢像一塊木板。
-  const tip = 1.12;
+  // 綢頭只略過袖口中心，避免沿曲線甩離畫面中央。
+  const tip = 1.025;
   const t = now / 1000;
   const headW = cuff.r * ribbonHeadScale;
   // 控制點放在肩膀與綢頭的右上方，綢頭越接近中央、弧越完整。x 夾在 1180 內，不甩出畫面。
@@ -213,11 +212,11 @@ function drawRibbonBand(fx: Phaser.GameObjects.Graphics, start: Point, cuff: Cuf
     const ahead = at(k + 0.01);
     const behind = at(Math.max(0, k - 0.01));
     const angle = Math.atan2(ahead.y - behind.y, ahead.x - behind.x) + Math.PI / 2;
-    // 尾巴細、往綢頭變寬，最後 15% 收一點圓角（sin 過了 0.5π 開始下降）。舊版用 0.82π，最寬在中段、頭很尖。
-    const taper = 0.12 + 0.88 * Math.sin(ratio * Math.PI * 0.6);
+    // 最寬處留在綢頭附近，末端微收。
+    const taper = 0.12 + 0.88 * Math.sin(ratio * Math.PI * 0.53);
     const w = (6 + (headW - 6) * Math.min(1, k)) * taper;
-    // S 形波浪：沿路徑一個半波長、隨時間往綢頭方向流動，振幅從尾巴 0 長到約 55 px，看起來像布在風裡飄。
-    const flutter = Math.sin(ratio * Math.PI * 3 - t * 6) * 55 * Math.min(1, cuff.r / 225) * ratio;
+    // 保留布身的波浪，收住綢頭的擺幅，讓末端留在中央附近。
+    const flutter = Math.sin(ratio * Math.PI * 3 - t * 6) * 55 * Math.min(1, cuff.r / 225) * ratio * (1 - 0.72 * ratio ** 4);
     const c = Math.cos(angle);
     const s = Math.sin(angle);
     return { x: p.x + c * flutter, y: p.y + s * flutter, u: c * w, v: s * w };
