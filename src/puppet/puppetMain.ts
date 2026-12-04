@@ -282,26 +282,26 @@ class PuppetStageScene extends Phaser.Scene {
     };
 
     this.dom.action.onclick = () => {
-      void enterFullscreenLandscape();
+      if (window.matchMedia('(pointer: coarse)').matches) void enterFullscreenLandscape();
       if (this.stageState === 'paused') this.togglePause(false);
       else this.startBattle('novice');
     };
     this.dom.challenge.onclick = () => {
-      void enterFullscreenLandscape();
+      if (window.matchMedia('(pointer: coarse)').matches) void enterFullscreenLandscape();
       this.startBattle('challenge');
     };
     document.getElementById('fullscreen')?.addEventListener('click', () => { void enterFullscreenLandscape(); });
     this.dom.mute.onclick = () => this.toggleMute();
 
-    // 觸控／螢幕操作模式：在手機／觸控裝置預設開啟，電腦也可點左上「螢幕操作」切換
+    // 開戰即顯示螢幕按鈕。玩家也可以在左上切回純鍵鼠畫面。
     const setScreenControls = (on: boolean) => {
       document.body.classList.toggle('screen-controls', on);
       this.dom.play.classList.toggle('screen-controls', on);
       this.dom.inputMode.setAttribute('aria-pressed', String(on));
-      this.dom.inputMode.textContent = on ? '鍵鼠操作' : '螢幕操作';
+      this.dom.inputMode.textContent = on ? '隱藏按鈕' : '顯示按鈕';
       this.dom.touchControls.hidden = !on || this.stageState !== 'battle';
     };
-    setScreenControls(window.matchMedia('(pointer: coarse)').matches);
+    setScreenControls(true);
 
     this.dom.inputMode.onclick = () => {
       setScreenControls(!document.body.classList.contains('screen-controls'));
