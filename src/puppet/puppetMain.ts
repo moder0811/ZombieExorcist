@@ -9,11 +9,10 @@ import { HitFeedback } from '../hitFeedback';
 import { enterFullscreenLandscape, setupLayout } from '../layout';
 import { resolvePlayerHit } from '../playerHit';
 import { PlayerInput } from '../playerInput';
-import { createJiggle, createRageMeter, fanService } from '../rageEasterEgg';
+import { createJiggle, fanService } from '../rageEasterEgg';
 import { healPlayer, healTuning, inEllipse, type DifficultyMode } from '../rules';
 import { Sfx } from '../sfx';
 import { drawSoulSeal } from '../soulSealFx';
-import { SurvivorScene, type SurvivorEntry } from '../survivor/SurvivorScene';
 import { cycleTarget, defaultElemental, defaultTalisman, keyTarget, resolveThrow, toggleTarget, type ElementalTalisman } from '../talismanChoice';
 import {
   drawElementalBursts,
@@ -29,12 +28,13 @@ import { PuppetAudio } from './puppetAudio';
 import { PuppetLiveRig } from './puppetRig';
 import {
   applyParryReflect,
+  applyPuppetDamage,
+  puppetSweepTiming,
   applyPuppetShot,
   applySpiderwebShot,
   createPuppetBoss,
   inPuppetChest,
   intactThreadCount,
-  puppetCurseTuning,
   puppetDifficultyModes,
   puppetAttackAt,
   puppetAttackTiming,
@@ -43,12 +43,22 @@ import {
   silkBindLayout,
   silkBindTiming,
   spiderwebTuning,
+  stitchStage,
+  stitchTiming,
+  stitchWristOffset,
   type PuppetBossState,
   type PuppetThread,
+  type ThreadId,
 } from './puppetRules';
 
 const W = 1280;
 const H = 720;
+const stitchArt = {
+  pull: { origin: [0.52, 0.973], wrists: [[0.28, 0.214], [0.79, 0.446]], seal: [0.56, 0.26] },
+  push: { origin: [0.51, 0.972], wrists: [[0.18, 0.24], [0.83, 0.24]], seal: [0.55, 0.252] },
+  collapse: { origin: [0.51, 0.976], wrists: [[0.46, 0.46], [0.63, 0.46]], seal: [0.54, 0.3] },
+} as const;
+type StitchArtKey = keyof typeof stitchArt;
 
 interface LanternProjectile {
   kind: 'red' | 'cyanParry' | 'butterfly';
@@ -72,6 +82,7 @@ interface ReflectedOrb {
   toY: number;
   born: number;
   duration: number;
+  side: -1 | 1;
 }
 
 function projectilePoint(projectile: LanternProjectile, now: number) {
@@ -88,9 +99,9 @@ function projectilePoint(projectile: LanternProjectile, now: number) {
 
 interface StitchNet {
   born: number;
-  windupMs: number;
+  firstSide: -1 | 1;
   /** 左右兩張蜘蛛網的核心血量（歸零代表該側蜘蛛網已被玩家符咒燒毀）。 */
-  webs: { side: -1 | 1; x: number; y: number; hp: number; sprite?: Phaser.GameObjects.Image }[];
+  webs: { side: -1 | 1; x: number; y: number; hp: number; brokenAt?: number; sprite?: Phaser.GameObjects.Image }[];
 }
 
 // 取得 DOM 元素輔助
@@ -114,7 +125,9 @@ class PuppetStageScene extends Phaser.Scene {
   private lastElemental: ElementalTalisman = defaultElemental;
   private lastShotAt = 0;
   private hitStopUntil = 0;
-  private battleStartAt = 0;
+  private battleElapsed = 0;
+  private turnUntil = 0;
+  private sweep?: { born: number; side: -1 | 1; thread: ThreadId };
   private lastClock = 0;
   private muted = false;
 
@@ -125,16 +138,18 @@ class PuppetStageScene extends Phaser.Scene {
   private ultExplosion?: UltimateExplosionFx;
 
   // 胸部惹怒彩蛋與環境燭光
-  private readonly rageMeter = createRageMeter();
   private readonly jiggle = createJiggle(16, 0.16, 12);
   private candles: { outer: Phaser.GameObjects.Image; core: Phaser.GameObjects.Image; flicker: CandleFlicker }[] = [];
 
   // 統計數據
-  private stats = { snaps: 0, parries: 0, hits: 0, guards: 0, perfectGuards: 0 };
+  private stats = { snaps: 0, parries: 0, hits: 0, guards: 0, perfectGuards: 0, sweeps: 0, webs: 0, binds: 0 };
 
   // 畫面物件
   private rig!: PuppetLiveRig;
   private attackPose!: Phaser.GameObjects.Image;
+  private stitchOverlay!: Phaser.GameObjects.Image;
+  private stitchPushRig?: PuppetLiveRig;
+  private readonly useStitchArt = new URLSearchParams(location.search).get('stitch-art') !== '0';
   private sword!: Phaser.GameObjects.Image;
   private throwHand!: Phaser.GameObjects.Image;
   private attackCue!: Phaser.GameObjects.Text;
@@ -158,6 +173,9 @@ class PuppetStageScene extends Phaser.Scene {
 
   private nextAttackAt = 0;
   private attackIndex = 0;
+  private stitchFirstSide: -1 | 1 = 1;
+  private stitchFlinch?: { side: -1 | 1; at: number };
+  private stitchPose?: StitchNet;
   private castAnimUntil = 0;
   private castAnimStart = 0;
   private castKind?: 'lantern' | 'stitch';
@@ -165,9 +183,7 @@ class PuppetStageScene extends Phaser.Scene {
   // 二階「百絲縛魂」子彈時間絲繭與 30% 血終極詛咒（拖入紙紮絲獄）
   private silkCocoons: { x: number; y: number; hp: number }[] = [];
   private silkBindEndReal = 0;
-  private curseUsed = false;
-  private curseUntil = 0;
-  private curseHits = 0;
+  private silkLeadUntil = 0;
 
   private pointerX = W / 2;
   private pointerY = H * 0.42;
@@ -213,6 +229,11 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   preload() {
+    if (this.useStitchArt) {
+      for (const key of Object.keys(stitchArt)) {
+        this.load.image('stitch-art-' + key, 'assets/puppet/maiden-stitch-' + key + '.webp');
+      }
+    }
     this.load.image('puppet-bg', 'assets/puppet/puppet-stage-bg-v2.webp');
     this.load.image('maiden-p1', 'assets/puppet/paper-maiden-qipao-p1.webp');
     this.load.image('maiden-p2', 'assets/puppet/paper-maiden-p2-full.webp');
@@ -246,6 +267,11 @@ class PuppetStageScene extends Phaser.Scene {
     this.fxBack = this.add.graphics().setDepth(1);
     this.rig = new PuppetLiveRig(this, 'maiden-p1', W / 2, 395, 0.72);
     this.attackPose = this.add.image(0, 0, 'maiden-p1').setDepth(1.6).setVisible(false);
+    this.stitchOverlay = this.add.image(0, 0, 'maiden-p1').setDepth(1.61).setVisible(false);
+    if (this.textures.exists('stitch-art-push') && this.game.renderer.type === Phaser.WEBGL) {
+      this.stitchPushRig = new PuppetLiveRig(this, 'stitch-art-push', 0, 0, 1);
+      this.stitchPushRig.setAlpha(0);
+    }
     this.fxFront = this.add.graphics().setDepth(2.5);
     this.sword = this.add.image(0, 0, 'puppet-sword').setOrigin(combatArt.sword.originX, combatArt.sword.originY).setDepth(3).setVisible(false);
     this.throwHand = this.add.image(0, 0, 'puppet-throw-hand').setOrigin(combatArt.hand.originX, combatArt.hand.originY).setDepth(3).setVisible(false);
@@ -428,6 +454,7 @@ class PuppetStageScene extends Phaser.Scene {
   private togglePause(pause: boolean) {
     if (pause) {
       this.stageState = 'paused';
+      this.audio.pause();
       this.inputState.reset();
       this.attackCue.setVisible(false);
       this.setFightVisible(false);
@@ -437,6 +464,7 @@ class PuppetStageScene extends Phaser.Scene {
       this.dom.challenge.hidden = true;
     } else {
       this.stageState = 'battle';
+      this.audio.resume();
       this.setFightVisible(true);
     }
   }
@@ -470,27 +498,29 @@ class PuppetStageScene extends Phaser.Scene {
     this.spirit = 45;
     this.selectedTalisman = defaultTalisman;
     this.lastElemental = defaultElemental;
-    this.stats = { snaps: 0, parries: 0, hits: 0, guards: 0, perfectGuards: 0 };
+    this.stats = { snaps: 0, parries: 0, hits: 0, guards: 0, perfectGuards: 0, sweeps: 0, webs: 0, binds: 0 };
     this.clearProjectiles();
     this.talismans = [];
     this.bursts = [];
     this.reflects = [];
     this.stitchNets = [];
+    this.stitchFirstSide = 1;
+    this.stitchFlinch = undefined;
+    this.stitchPose = undefined;
     this.guardContacts = [];
     this.paperImpacts = [];
     this.ultActive = false;
     this.ultHitNodes.clear();
     this.ultExplosion = undefined;
-    this.rageMeter.reset();
     this.feedback.reset();
     this.inputState.reset();
     this.castAnimStart = this.castAnimUntil = this.hitStopUntil = 0;
     this.castKind = undefined;
     this.silkCocoons = [];
     this.silkBindEndReal = 0;
-    this.curseUsed = false;
-    this.curseUntil = 0;
-    this.curseHits = 0;
+    this.silkLeadUntil = 0;
+    this.turnUntil = 0;
+    this.sweep = undefined;
     const oldNext = document.getElementById('next-chapter');
     if (oldNext) oldNext.hidden = true;
     this.attackCueUntil = 0;
@@ -501,18 +531,19 @@ class PuppetStageScene extends Phaser.Scene {
     this.rig.setTint(undefined);
 
     const now = 0;
-    this.battleStartAt = performance.now();
+    this.battleElapsed = 0;
     this.lastClock = now;
     this.attackIndex = 0;
     this.nextAttackAt = now + puppetAttackTiming.firstMs;
-    this.audio.startBgm(() => this.boss.phase);
+    this.audio.startBgm(() => this.boss.phase, true);
+    this.audio.speak('你看那四條線……它們才是紙紮坊的主人。');
 
     this.setFightVisible(true);
     this.dom.panel.classList.remove('puppet-title', 'win-panel', 'puppet-victory');
     this.dom.bossBar.max = this.boss.maxHp;
     this.dom.hpBar.max = this.maxPlayerHp;
     this.setTalisman('basic');
-    this.dom.stance.textContent = '射斷四條紫絲或用右鍵彈反「青金靈燈」！';
+    this.dom.stance.textContent = '射斷紫絲 · 青燈亮圈時精準格擋可彈反';
     this.syncHud();
   }
 
@@ -523,11 +554,13 @@ class PuppetStageScene extends Phaser.Scene {
     this.ultActive = false;
     this.clearProjectiles();
     this.attackPose.setVisible(false);
+    this.stitchOverlay.setVisible(false);
+    this.stitchPushRig?.setAlpha(0);
     this.rig.setAlpha(1);
     this.sword.setVisible(false);
     this.throwHand.setVisible(false);
     this.attackCue.setVisible(false);
-    const sec = ((performance.now() - this.battleStartAt) / 1000).toFixed(1);
+    const sec = (this.battleElapsed / 1000).toFixed(1);
 
     this.setFightVisible(false);
     this.dom.panel.classList.toggle('win-panel', win);
@@ -535,7 +568,10 @@ class PuppetStageScene extends Phaser.Scene {
     this.dom.title.textContent = win ? '紫絲盡斷 · 鎮魂成功' : '燈滅魂散 · 敗走紙紮坊';
     this.dom.desc.innerHTML =
       `${puppetDifficultyModes[this.difficulty].label}　｜　用時 ${sec} 秒　｜　斷線 ${this.stats.snaps}　｜　彈反靈燈 ${this.stats.parries}<br>`
-      + `受擊 ${this.stats.hits} 次　｜　格擋 ${this.stats.guards} 次（精準 ${this.stats.perfectGuards} 次）`;
+      + `受擊 ${this.stats.hits} 次　｜　格擋 ${this.stats.guards} 次（精準 ${this.stats.perfectGuards} 次）`
+      + `<br>掃線打斷 ${this.stats.sweeps}　｜　合絲網全破 ${this.stats.webs}　｜　百絲縛魂全破 ${this.stats.binds}`
+      + (win ? '<br>「帳冊在案桌底下……沿水路去寒嶺古驛。」' : '');
+    this.audio.playEnding(win);
     this.dom.action.innerHTML = '再戰紙紮花娘 <span aria-hidden="true">↗</span>';
     this.dom.challenge.hidden = false;
     let next = document.getElementById('next-chapter') as HTMLAnchorElement | null;
@@ -567,7 +603,8 @@ class PuppetStageScene extends Phaser.Scene {
     this.dom.spiritBar.value = this.spirit;
     this.dom.spiritVal.textContent = String(Math.floor(this.spirit));
 
-    const canUlt = this.spirit >= ULTIMATE_REGISTRY.five_elements_star.spiritCost && !this.ultActive;
+    const canUlt = this.spirit >= ULTIMATE_REGISTRY.five_elements_star.spiritCost && !this.ultActive
+      && this.lastClock >= this.turnUntil && this.silkLeadUntil === 0 && this.silkCocoons.length === 0;
     this.dom.touchUlt.disabled = !canUlt;
     this.dom.touchUlt.classList.toggle('ready', canUlt);
     this.dom.touchUlt.style.setProperty('--charge', String(Math.min(1, this.spirit / ULTIMATE_REGISTRY.five_elements_star.spiritCost)));
@@ -575,11 +612,12 @@ class PuppetStageScene extends Phaser.Scene {
 
   /** 發動「五行五芒星大陣」（[E] 鍵或螢幕按鈕）：消耗 80 咒力，進入慢動作一筆劃結印！ */
   private tryStartUltimate() {
+    if (this.lastClock < this.turnUntil || this.silkLeadUntil > 0 || this.silkCocoons.length > 0) return;
     const def = ULTIMATE_REGISTRY.five_elements_star;
     if (this.ultActive || this.spirit < def.spiritCost) return;
     this.spirit -= def.spiritCost;
     this.ultActive = true;
-    this.ultEndAt = performance.now() + def.durationMs;
+    this.ultEndAt = this.battleElapsed + def.durationMs;
     this.ultHitNodes.clear();
     this.audio.playParryClang();
     this.dom.stance.textContent = '【五行五芒星陣】滑過五個光點連成大陣！';
@@ -608,23 +646,22 @@ class PuppetStageScene extends Phaser.Scene {
 
     // 五行大陣直接震斷一階剩餘 1 條紫絲（或全部）並重創花娘
     if (full && this.boss.phase === 1) {
-      for (const t of this.boss.threads) t.hp = 0;
+      for (const t of this.boss.threads) {
+        if (t.hp > 0) this.stats.snaps++;
+        t.hp = 0;
+      }
+      if (this.sweep) this.cancelSweep(this.lastClock);
       this.boss.staggerUntil = this.lastClock + puppetTuning.staggerMs;
       this.boss.tiltRad = 0.12;
-      this.stats.snaps++;
       this.audio.playThreadSnap();
     }
-    const floor = this.boss.phase === 1 ? puppetTuning.phase2Threshold : 0;
-    const applied = Math.max(0, Math.min(this.boss.hp - floor, dmg));
-    this.boss.hp -= applied;
+    const { applied, triggeredPhase2 } = applyPuppetDamage(this.boss, dmg, this.lastClock);
     this.bossRecoilAt = this.lastClock;
     this.bossFlashUntil = this.lastClock + 180;
     this.coreHitAt = this.lastClock;
     this.feedback.number(this.bossCenterX, this.bossCenterY - 40, applied, 'core', this.lastClock);
-    if (this.boss.phase === 1 && this.boss.hp <= puppetTuning.phase2Threshold) {
-      this.enterPhase2(this.lastClock);
-    }
-    this.dom.stance.textContent = full ? '五行天雷焚婚陣大成！重創花娘！' : '陣法收勢！';
+    if (triggeredPhase2) this.enterPhase2(this.lastClock);
+    else this.dom.stance.textContent = full ? '五行大陣完成！重創花娘！' : '陣法收勢！';
     if (this.boss.hp <= 0) this.showEnd(true);
   }
 
@@ -633,6 +670,7 @@ class PuppetStageScene extends Phaser.Scene {
     const isWrist = t.id === 'leftWrist' || t.id === 'rightWrist';
     if (!isWrist || !this.castKind) return this.posePoint(t.anchorDx, t.anchorDy);
     const left = t.id === 'leftWrist';
+    if (this.stitchPose) return this.stitchHand(left ? -1 : 1);
     const end = this.castKind === 'lantern'
       ? (left ? { x: -144, y: -67 } : { x: 98, y: -15 })
       : (left ? { x: -120, y: 27 } : { x: 121, y: 26 });
@@ -660,6 +698,7 @@ class PuppetStageScene extends Phaser.Scene {
     }
 
     for (const net of this.stitchNets) {
+      if (stitchStage(this.lastClock - net.born) !== 'counter') continue;
       for (const web of net.webs) {
         if (web.hp > 0 && Math.hypot(x - web.x, y - web.y) <= 58) {
           return { target: 'ribbon' };
@@ -675,7 +714,7 @@ class PuppetStageScene extends Phaser.Scene {
         }
       }
     }
-    const coreOpen = this.lastClock < this.boss.staggerUntil || this.boss.phase === 2;
+    const coreOpen = this.isCoreOpen();
     const core = this.corePoint();
     if (coreOpen && inEllipse(x, y, core.x, core.y, 46, 46)) {
       return { target: 'core' };
@@ -693,7 +732,12 @@ class PuppetStageScene extends Phaser.Scene {
       ? (phaseTwo ? { x: 34, y: -69 } : { x: -24, y: -43 })
       : (phaseTwo ? { x: 18, y: -77 } : { x: -2, y: -27 });
     const blend = this.poseBlend();
-    return this.posePoint(Phaser.Math.Linear(rest.x, cast.x, blend), Phaser.Math.Linear(rest.y, cast.y, blend));
+    const base = this.posePoint(Phaser.Math.Linear(rest.x, cast.x, blend), Phaser.Math.Linear(rest.y, cast.y, blend));
+    return this.stitchArtAnchor(base);
+  }
+
+  private isCoreOpen() {
+    return this.lastClock >= this.turnUntil && this.lastClock < this.boss.staggerUntil;
   }
 
   private posePoint(dx: number, dy: number) {
@@ -708,12 +752,81 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private castProgress() {
+    if (this.stitchPose) return 0;
     if (this.lastClock >= this.castAnimUntil) return 0;
     return Math.sin(((this.lastClock - this.castAnimStart) / Math.max(1, this.castAnimUntil - this.castAnimStart)) * Math.PI);
   }
 
   private poseBlend() {
     return this.castKind ? Math.min(1, this.castProgress() * 1.8) : 0;
+  }
+
+  private stitchWrist(side: -1 | 1) {
+    const thread = this.boss.threads[side === -1 ? 2 : 3];
+    const pose = this.stitchPose;
+    const web = pose?.webs[side === -1 ? 0 : 1];
+    const offset = pose && web
+      ? stitchWristOffset(this.lastClock - pose.born, side === pose.firstSide, web.brokenAt)
+      : { x: 0, y: 0 };
+    return { x: thread.anchorDx, y: thread.anchorDy, dx: side * offset.x, dy: offset.y };
+  }
+
+  private stitchHand(side: -1 | 1) {
+    const { x, y, dx, dy } = this.stitchWrist(side);
+    const base = this.game.renderer.type === Phaser.WEBGL ? this.posePoint(x + dx, y + dy) : this.posePoint(x, y);
+    return this.stitchArtAnchor(base, side);
+  }
+
+  private stitchArtFrame() {
+    const pose = this.stitchPose;
+    if (!this.useStitchArt || this.boss.phase !== 2 || !pose) return;
+    if (!this.textures.exists('stitch-art-pull') || !this.textures.exists('stitch-art-push')
+      || !this.textures.exists('stitch-art-collapse')) return;
+    const age = this.lastClock - pose.born;
+    const [left, right] = pose.webs;
+    const brokenAt = left.brokenAt !== undefined && right.brokenAt !== undefined
+      ? Math.max(left.brokenAt, right.brokenAt) : undefined;
+    const blend = (t: number) => Phaser.Math.SmoothStep(Phaser.Math.Clamp(t, 0, 1), 0, 1);
+    const push = blend((age - 390) / 180);
+    const flip = pose.firstSide === 1;
+    const layers: { key: StitchArtKey; alpha: number; flip?: boolean }[] = [
+      { key: 'pull', alpha: blend(age / 180) * (1 - push), flip },
+      { key: 'push', alpha: push * (1 - blend((age - stitchTiming.impactMs) / stitchTiming.recoveryPoseMs)) },
+    ];
+    if (brokenAt !== undefined) {
+      const collapse = blend((age - brokenAt) / 190);
+      if (collapse >= 1) {
+        return [{ key: 'collapse' as const, alpha: 1 - blend((age - brokenAt - 1680) / 320) }];
+      }
+      return [
+        { key: 'push' as const, alpha: 1 - collapse },
+        { key: 'collapse' as const, alpha: collapse },
+      ];
+    }
+    return layers;
+  }
+
+  private stitchArtAnchor(base: { x: number; y: number }, side?: -1 | 1) {
+    let result = base;
+    for (const { key, alpha, flip } of this.stitchArtFrame() ?? []) {
+      const { origin, wrists, seal } = stitchArt[key];
+      const uv = side === undefined ? seal : wrists[(side === -1) !== !!flip ? 0 : 1];
+      const dx = (uv[0] - origin[0]) * (flip ? -1 : 1) * combatArt.boss.height * 2 / 3;
+      const dy = (uv[1] - origin[1]) * combatArt.boss.height;
+      const tilt = this.stitchArtTilt(key);
+      result = {
+        x: Phaser.Math.Linear(result.x, this.bossCenterX + dx * Math.cos(tilt) - dy * Math.sin(tilt), alpha),
+        y: Phaser.Math.Linear(result.y, combatArt.boss.feetY + dx * Math.sin(tilt) + dy * Math.cos(tilt), alpha),
+      };
+    }
+    return result;
+  }
+
+  private stitchArtTilt(key: StitchArtKey) {
+    const flinch = this.stitchFlinch;
+    if (!flinch || key !== 'push') return 0;
+    const elapsed = this.lastClock - flinch.at;
+    return flinch.side * 0.09 * Math.sin(Math.PI * Phaser.Math.Clamp(elapsed / 270, 0, 1));
   }
 
   update(_time: number, delta: number) {
@@ -723,26 +836,30 @@ class PuppetStageScene extends Phaser.Scene {
 
     if (this.stageState !== 'battle') return;
 
+    this.battleElapsed += Math.min(50, delta);
     const realMs = performance.now();
     const inHitStop = realMs < this.hitStopUntil;
-    const inSilkBind = this.silkCocoons.length > 0 && realMs < this.silkBindEndReal;
+    const inSilkBind = this.silkCocoons.length > 0 && this.battleElapsed < this.silkBindEndReal;
     const scale = this.ultActive ? ULTIMATE_REGISTRY.five_elements_star.bulletTimeScale
       : inSilkBind ? silkBindTiming.slowFactor : 1;
     const dt = inHitStop ? 0 : Math.min(50, delta) * scale;
     const now = this.lastClock += dt;
     this.attackCue.setVisible(now < this.attackCueUntil);
 
-    if (this.ultActive && realMs >= this.ultEndAt) {
+    if (this.ultActive && this.battleElapsed >= this.ultEndAt) {
       this.finishUltimate(false);
     }
-    if (this.silkCocoons.length > 0 && realMs >= this.silkBindEndReal) {
+    if (this.silkCocoons.length > 0 && this.battleElapsed >= this.silkBindEndReal) {
       this.finishSilkBind(now);
     }
-    if (this.curseUntil > 0 && now >= this.curseUntil) {
-      this.curseUntil = 0;
-      this.enterSilkPrison();
-      return;
+    if (this.silkLeadUntil > 0 && now >= this.silkLeadUntil) {
+      this.silkLeadUntil = 0;
+      this.silkCocoons = silkBindLayout.map((pt) => ({ ...pt, hp: 2 }));
+      this.silkBindEndReal = this.battleElapsed + silkBindTiming.counterRealMs;
+      this.dom.stance.textContent = '百絲縛魂 · 火符一發破繭';
+      this.audio.duckScore(0.3);
     }
+    if (this.stageState !== 'battle') return;
 
     this.inputState.sync(true, now, realMs);
     stepWard(this.ward, now, dt);
@@ -754,12 +871,14 @@ class PuppetStageScene extends Phaser.Scene {
     // 胸腹是硬紙殼。命中只移動及旋轉整個紙偶，牽線與魂印跟著同一個座標走。
     const recoil = Math.max(0, 1 - (now - this.bossRecoilAt) / 210) ** 2;
     const sway = combatArt.boss.sway[this.boss.phase];
-    const staggered = this.boss.phase === 1 && now < this.boss.staggerUntil;
+    const staggered = now < this.boss.staggerUntil;
     this.bossCenterX = combatArt.boss.centerX
       + Phaser.Math.Clamp(Math.sin(now * 0.00175) * sway + recoil * 14, -sway, sway);
     this.bossCenterY = combatArt.boss.feetY - combatArt.boss.height / 2
       + Math.sin(now * 0.002) * 7 - recoil * 8 + (staggered ? 10 : 0);
-    this.bossDrawTilt = this.boss.tiltRad + recoil * 0.075;
+    const flinch = this.stitchFlinch;
+    const wristDrop = flinch ? flinch.side * Math.max(0, 1 - (now - flinch.at) / 240) * 0.11 : 0;
+    this.bossDrawTilt = this.boss.tiltRad + recoil * 0.075 + wristDrop;
 
     const castProgress = this.castProgress();
     const tint = now < this.bossFlashUntil ? 0xdbcaff : undefined;
@@ -779,6 +898,7 @@ class PuppetStageScene extends Phaser.Scene {
       staggered,
       phase: this.boss.phase,
       jiggle: jiggleOffset,
+      wrists: this.stitchPose ? [this.stitchWrist(-1), this.stitchWrist(1)] : undefined,
     });
     this.drawAttackPose(castProgress, tint);
     const ease = Math.min(1, dt / 75);
@@ -787,7 +907,8 @@ class PuppetStageScene extends Phaser.Scene {
 
     // 左鍵擲符
     const spec = TALISMAN_SPECS[this.selectedTalisman];
-    if (!inHitStop && !this.ultActive && this.inputState.held && !this.inputState.warding && realMs - this.lastShotAt >= spec.cooldownMs) {
+    if (!inHitStop && !this.ultActive && now >= this.turnUntil
+      && this.inputState.held && !this.inputState.warding && realMs - this.lastShotAt >= spec.cooldownMs) {
       this.lastShotAt = realMs;
       this.lastThrowAt = now;
       const { element, fallback } = resolveThrow(this.selectedTalisman, this.spirit, (e) => TALISMAN_SPECS[e].spiritCost);
@@ -810,13 +931,15 @@ class PuppetStageScene extends Phaser.Scene {
     }
     if (this.stageState !== 'battle') return;
 
-    if (!inHitStop && !this.ultActive && !staggered && this.curseUntil === 0 && this.silkCocoons.length === 0 && now >= this.nextAttackAt && this.reflects.length === 0) {
+    if (!inHitStop && !this.ultActive && now >= this.boss.staggerUntil && !this.sweep && this.silkLeadUntil === 0 && this.silkCocoons.length === 0 && this.stitchNets.length === 0 && now >= this.nextAttackAt && this.reflects.length === 0) {
       this.startAttack(now);
     }
 
     this.updateProjectiles(now, realMs);
     if (this.stageState !== 'battle') return;
     this.updateReflects(now);
+    if (this.stageState !== 'battle') return;
+    this.updateSweep(now, realMs);
     if (this.stageState !== 'battle') return;
     this.updateStitchNets(now, realMs);
     if (this.stageState !== 'battle') return;
@@ -833,18 +956,26 @@ class PuppetStageScene extends Phaser.Scene {
       }
     } else {
       this.drawAwakenedAura(now, castProgress);
+      if (now < this.turnUntil) this.drawAwakeningThreads(now);
     }
 
     // 繪製胸口魂印
-    if (this.boss.phase === 2 || now < this.boss.staggerUntil) {
-      const until = this.boss.phase === 2 ? now + 5000 : this.boss.staggerUntil;
-      drawSoulSeal(this.fxFront, this.corePoint(), now, until, puppetTuning.staggerMs, this.coreHitAt);
+    if (this.isCoreOpen()) {
+      drawSoulSeal(this.fxFront, this.corePoint(), now, this.boss.staggerUntil, puppetTuning.staggerMs, this.coreHitAt);
     }
 
     // 繪製五行大招五芒星節點與「百絲縛魂」紫金絲繭
     if (this.ultActive) this.drawUltimateNodes(now);
+    if (this.silkLeadUntil > now) {
+      const build = 1 - (this.silkLeadUntil - now) / silkBindTiming.windupMs;
+      for (const [index, node] of silkBindLayout.entries()) {
+        const hand = this.stitchHand(index === 0 ? -1 : 1);
+        this.fxFront.lineStyle(2 + build * 3, 0xdbaaff, build * 0.88).lineBetween(hand.x, hand.y,
+          Phaser.Math.Linear(hand.x, node.x, build), Phaser.Math.Linear(hand.y, node.y, build));
+      }
+    }
     if (this.silkCocoons.length > 0) {
-      const leftSec = Math.max(0, (this.silkBindEndReal - realMs) / 1000);
+      const leftSec = Math.max(0, (this.silkBindEndReal - this.battleElapsed) / 1000);
       for (const c of this.silkCocoons) {
         if (c.hp <= 0) continue;
         const pulse = 32 + Math.sin(realMs * 0.014) * 4;
@@ -896,6 +1027,55 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private drawAttackPose(progress: number, tint?: number) {
+    this.stitchOverlay.setVisible(false);
+    this.stitchPushRig?.setAlpha(0);
+    const stitchFrame = this.stitchArtFrame();
+    if (stitchFrame) {
+      const sprites = [this.attackPose, this.stitchOverlay];
+      for (const [index, sprite] of sprites.entries()) {
+        const layer = stitchFrame[index];
+        sprite.setVisible(!!layer && layer.alpha > 0);
+        if (!layer || layer.alpha <= 0) continue;
+        const [u, v] = stitchArt[layer.key].origin;
+        sprite.setTexture('stitch-art-' + layer.key)
+          .setOrigin(layer.flip ? 1 - u : u, v)
+          .setPosition(this.bossCenterX, combatArt.boss.feetY)
+          .setDisplaySize(combatArt.boss.height * 2 / 3, combatArt.boss.height)
+          .setRotation(this.stitchArtTilt(layer.key)).setFlipX(!!layer.flip).setAlpha(layer.alpha);
+        if (tint !== undefined) sprite.setTint(tint);
+        else sprite.clearTint();
+      }
+      const pose = this.stitchPose;
+      const push = stitchFrame.find((layer) => layer.key === 'push');
+      const broken = pose?.webs.find((web) => web.brokenAt !== undefined);
+      if (this.stitchPushRig && pose && push && broken?.brokenAt !== undefined && push.alpha > 0) {
+        const { height, feetY } = combatArt.boss;
+        const width = height * 2 / 3;
+        const [u, v] = stitchArt.push.origin;
+        const wrist = stitchArt.push.wrists[broken.side === -1 ? 0 : 1];
+        const elapsed = this.lastClock - pose.born - broken.brokenAt;
+        const drop = Phaser.Math.SmoothStep(Phaser.Math.Clamp(elapsed / 240, 0, 1), 0, 1);
+        const tilt = this.stitchArtTilt('push');
+        const dx = (0.5 - u) * width;
+        const dy = (0.5 - v) * height;
+        this.stitchPushRig.update({
+          now: this.lastClock,
+          centerX: this.bossCenterX + dx * Math.cos(tilt) - dy * Math.sin(tilt),
+          centerY: feetY + dx * Math.sin(tilt) + dy * Math.cos(tilt),
+          tiltRad: tilt,
+          castIntensity: 0,
+          staggered: false,
+          phase: 2,
+          wrists: [{ x: (wrist[0] - 0.5) * width, y: (wrist[1] - 0.5) * height, dx: -broken.side * 23 * drop, dy: 59 * drop }],
+        });
+        this.stitchPushRig.setTint(tint);
+        this.stitchPushRig.setAlpha(push.alpha);
+        sprites[stitchFrame.indexOf(push)].setVisible(false);
+      }
+      this.rig.setAlpha(stitchFrame.length === 2 && stitchFrame.every((layer) => layer.alpha > 0)
+        ? 0 : 1 - (stitchFrame[0]?.alpha || stitchFrame[1]?.alpha || 0));
+      return;
+    }
     const active = !!this.castKind && progress > 0.01;
     this.attackPose.setVisible(active);
     if (!active) {
@@ -907,7 +1087,7 @@ class PuppetStageScene extends Phaser.Scene {
     if (this.attackPose.texture.key !== pose) this.attackPose.setTexture(pose);
     this.attackPose.setPosition(this.bossCenterX, this.bossCenterY)
       .setDisplaySize(combatArt.boss.width, combatArt.boss.height).setRotation(this.bossDrawTilt)
-      .setAlpha(alpha);
+      .setOrigin(0.5).setFlipX(false).setAlpha(alpha);
     if (tint !== undefined && this.game.renderer.type === Phaser.WEBGL) this.attackPose.setTint(tint);
     else this.attackPose.clearTint();
     this.rig.setAlpha(1 - alpha ** 2);
@@ -958,6 +1138,7 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private resolveShotImpact(x: number, y: number, element: TalismanElement, now: number) {
+    if (now < this.turnUntil) return;
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const l = this.projectiles[i];
       if (l.kind === 'cyanParry') continue;
@@ -986,12 +1167,13 @@ class PuppetStageScene extends Phaser.Scene {
         this.spirit = Math.min(this.maxSpirit, this.spirit + 10);
         if (this.silkCocoons.every((node) => node.hp <= 0)) this.finishSilkBind(now);
       } else {
-        this.sfx.play('bossHit');
+        this.audio.playStitchCue('chip');
       }
       return;
     }
 
     for (const net of this.stitchNets) {
+      if (stitchStage(now - net.born) !== 'counter') continue;
       for (const web of net.webs) {
         if (web.hp <= 0 || Math.hypot(x - web.x, y - web.y) > 58) continue;
         const res = applySpiderwebShot(web.hp, element);
@@ -999,14 +1181,27 @@ class PuppetStageScene extends Phaser.Scene {
         this.bursts.push({ x: web.x, y: web.y, born: now, duration: 320, element });
         this.feedback.number(web.x, web.y, res.damage, 'boss', now);
         if (res.broken) {
+          web.brokenAt = now - net.born;
           web.sprite?.destroy();
           web.sprite = undefined;
-          this.audio.playThreadSnap();
+          this.stitchFlinch = { side: web.side, at: now };
           this.paperImpact(web.x, web.y, 'snap', now);
           this.spirit = Math.min(this.maxSpirit, this.spirit + 8);
-          this.dom.stance.textContent = '燒毀蜘蛛網絲結！';
+          if (net.webs.every((remaining) => remaining.hp <= 0)) {
+            this.stats.webs++;
+            this.audio.playStitchCue('collapse');
+            this.stitchNets.splice(this.stitchNets.indexOf(net), 1);
+            this.boss.staggerUntil = Math.max(this.boss.staggerUntil, now + stitchTiming.breakMs);
+            this.nextAttackAt = this.boss.staggerUntil;
+            this.bossRecoilAt = now;
+            this.showAttackCue('合絲網全破 · 乘隙攻擊紙心', now, stitchTiming.breakMs);
+            this.dom.stance.textContent = '雙網全破！花娘失衡露出紙心！';
+          } else {
+            this.audio.playThreadSnap();
+            this.dom.stance.textContent = web.side === -1 ? '左網已斷 · 留意右側' : '右網已斷 · 留意左側';
+          }
         } else {
-          this.sfx.play('bossHit');
+          this.audio.playStitchCue('chip');
         }
         return;
       }
@@ -1019,13 +1214,7 @@ class PuppetStageScene extends Phaser.Scene {
     if (fanService) {
       const u = 0.5 + (x - this.bossCenterX) / combatArt.boss.width;
       const v = 0.5 + (y - this.bossCenterY) / combatArt.boss.height;
-      const coreExposed = this.boss.phase === 2 || now < this.boss.staggerUntil;
-      if (inPuppetChest(u, v, this.boss.phase)) {
-        this.jiggle.impulse((x < this.bossCenterX ? 1 : -1) * 42, -55);
-        if (this.rageMeter.hit(now, this.boss.phase, coreExposed) === 'trigger') {
-          this.triggerPaperParade(now);
-        }
-      }
+      if (inPuppetChest(u, v, this.boss.phase)) this.jiggle.impulse((x < this.bossCenterX ? 1 : -1) * 42, -55);
     }
 
     const zone = aim.target === 'ribbon' ? 'thread' : aim.target === 'core' ? 'core' : 'body';
@@ -1034,8 +1223,9 @@ class PuppetStageScene extends Phaser.Scene {
     this.bursts.push({ x, y, born: now, duration: 340, element });
     if (outcome.brokenThreadId || outcome.damageDealt > 0) this.bossRecoilAt = now;
 
-    if (outcome.brokenThreadId) {
-      this.stats.snaps++;
+    if (outcome.brokenThreadIds?.length) {
+      this.stats.snaps += outcome.brokenThreadIds.length;
+      if (this.sweep && outcome.brokenThreadIds.includes(this.sweep.thread)) this.cancelSweep(now);
       this.audio.playThreadSnap();
       this.paperImpact(x, y, 'snap', now);
       this.dom.stance.textContent = outcome.triggeredStagger
@@ -1045,22 +1235,13 @@ class PuppetStageScene extends Phaser.Scene {
     if (outcome.damageDealt > 0) {
       this.bossFlashUntil = now + 75;
       if (zone === 'core') {
-        if (now < this.curseUntil) {
-          this.curseHits += element === 'fire' ? 2 : 1;
-          if (this.curseHits >= puppetCurseTuning.breakHits) {
-            this.curseUntil = 0;
-            this.boss.staggerUntil = now + 2600;
-            this.sfx.play('interrupt');
-            this.dom.stance.textContent = '終極縛魂咒打斷！花娘暫時無法拖你入絲獄！';
-          }
-        }
         this.paperImpact(x, y, 'core', now);
         this.coreHitAt = now;
         this.sfx.play('coreHit');
         this.feedback.number(x, y, outcome.damageDealt, 'core', now);
       } else {
         this.paperImpact(x, y, 'body', now);
-        this.sfx.play('bossHit');
+        if (!outcome.brokenThreadIds?.length) this.audio.playStitchCue('body');
         this.feedback.number(x, y, outcome.damageDealt, 'boss', now);
       }
     }
@@ -1069,69 +1250,83 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private enterPhase2(now: number) {
+    this.stitchPose = undefined;
+    this.sweep = undefined;
+    this.reflects = [];
+    this.silkLeadUntil = 0;
     this.clearProjectiles();
     this.stitchNets = [];
     this.attackIndex = 0;
-    this.nextAttackAt = now + puppetAttackTiming.phaseTurnMs;
+    this.turnUntil = now + puppetAttackTiming.phaseTurnMs;
+    this.nextAttackAt = this.turnUntil;
     this.attackCueUntil = 0;
     this.rig.setTexture('maiden-p2');
+    this.audio.playStitchCue('collapse');
     this.cameras.main.flash(320, 97, 50, 152);
     this.cameras.main.shake(260, 0.012);
     this.hitStopUntil = performance.now() + 210;
     this.castKind = undefined;
     this.castAnimStart = now;
     this.castAnimUntil = now + 850;
-    this.dom.stance.textContent = '【二階覺醒】紫絲盡碎！小心雙燈連發與縫線封陣！';
+    this.dom.stance.textContent = '【二階覺醒】她開始操縱場上的絲線 · 破網露出紙心';
+    this.showAttackCue('線斷了……誰才是做紙偶的人？', now, puppetAttackTiming.phaseTurnMs);
+    this.audio.speak('線斷了，才好教你看看，誰才是做紙偶的人。');
   }
 
   private startAttack(now: number) {
+    this.stitchPose = undefined;
     const phase = this.boss.phase;
-    // 二階血量低於 30% 時插隊施放終極縛魂咒（沒打斷則拖入像素「紙紮絲獄」）
-    if (phase === 2 && !this.curseUsed && this.boss.hp <= this.boss.maxHp * puppetCurseTuning.hpRatio) {
-      this.curseUsed = true;
-      this.curseHits = 0;
-      this.curseUntil = now + puppetCurseTuning.chargeMs;
-      this.castKind = 'stitch';
-      this.castAnimStart = now;
-      this.castAnimUntil = this.curseUntil;
-      this.nextAttackAt = this.curseUntil + puppetAttackTiming.recoveryMs[2];
-      this.showAttackCue('終極縛魂咒 · 連射魂印 6 次打斷，否則墮入紙紮絲獄！', now, puppetCurseTuning.chargeMs);
-      return;
-    }
-
     const index = this.attackIndex++;
     const attack = puppetAttackAt(phase, index);
     const timing = puppetAttackTiming;
     const recovery = timing.recoveryMs[phase];
-    const side = index % 2 === 0 ? -1 : 1;
+    const side = Math.floor(index / 2) % 2 === 0 ? 1 : -1;
 
     if (attack === 'silkBind') {
       this.castKind = 'stitch';
       this.castAnimStart = now;
-      this.castAnimUntil = now + 900;
-      this.silkCocoons = silkBindLayout.map((pt) => ({ x: pt.x, y: pt.y, hp: 2 }));
-      this.silkBindEndReal = performance.now() + silkBindTiming.counterRealMs;
-      this.nextAttackAt = now + 1100 + recovery;
-      this.dom.stance.textContent = '【百絲縛魂】子彈時間內點破 3 顆紫金絲繭！';
+      this.silkLeadUntil = now + silkBindTiming.windupMs;
+      this.castAnimUntil = this.silkLeadUntil;
+      this.audio.playStitchCue('pull');
+      this.showAttackCue('百絲縛魂 · 絲線正在收攏', now, silkBindTiming.windupMs);
+      return;
+    }
+    if (attack === 'sweep') {
+      const shoulder = this.boss.threads.find((thread) => thread.hp > 0
+        && thread.id === (side === -1 ? 'leftShoulder' : 'rightShoulder'));
+      if (!shoulder) {
+        this.nextAttackAt = now + puppetSweepTiming.recoveryMs;
+        this.showAttackCue('肩線已斷 · 掃線失勢', now, puppetSweepTiming.recoveryMs);
+        return;
+      }
+      this.sweep = { born: now, side, thread: shoulder.id };
+      this.castKind = 'stitch';
+      this.castAnimStart = now;
+      this.castAnimUntil = now + puppetSweepTiming.impactMs;
+      this.audio.playStitchCue('pull');
+      this.showAttackCue('勒肩掃線 · 射斷發亮肩線或格擋', now, puppetSweepTiming.impactMs);
       return;
     }
 
     if (attack === 'stitch') {
-      const windupMs = timing.stitchWindupMs[phase];
       this.castKind = 'stitch';
       this.castAnimStart = now;
-      this.castAnimUntil = now + windupMs + timing.stitchRecoveryMs;
-      // 左右兩張紫黑金蜘蛛網於中上路張開（不再全部擠在下方）
-      this.stitchNets.push({
+      this.castAnimUntil = now + stitchTiming.impactMs + stitchTiming.recoveryPoseMs;
+      const net: StitchNet = {
         born: now,
-        windupMs,
+        firstSide: this.stitchFirstSide,
         webs: [
           { side: -1, x: 265, y: H * 0.43, hp: spiderwebTuning.coreMaxHp },
           { side: 1, x: W - 265, y: H * 0.43, hp: spiderwebTuning.coreMaxHp },
         ],
-      });
+      };
+      this.stitchPose = net;
+      this.stitchNets.push(net);
+      this.stitchFirstSide = this.stitchFirstSide === 1 ? -1 : 1;
       this.nextAttackAt = this.castAnimUntil + recovery;
-      this.showAttackCue('紫黑金蜘蛛網 · 射破金核或橫劍格擋', now, windupMs);
+      this.audio.playStitchCue('pull');
+      this.dom.stance.textContent = '合絲網 · 射破金核或橫劍格擋';
+      this.showAttackCue('合絲網 · 射破金核或橫劍格擋', now, stitchTiming.impactMs);
       return;
     }
     if (attack === 'butterfly') {
@@ -1145,13 +1340,10 @@ class PuppetStageScene extends Phaser.Scene {
     this.castAnimStart = now;
     this.castAnimUntil = now + timing.lanternCastMs;
     const release = now + timing.lanternWindupMs;
-    // 一階交替給玩家練習彈反與擊落。二階第二盞晚抵達，留出轉向或換手的空間。
-    const kind = attack === 'duet' || attack === 'cyan' ? 'cyanParry' : 'red';
-    let last = this.spawnProjectile(kind, release, kind === 'cyanParry' ? -1 : 1);
-    if (attack === 'duet') last = this.spawnProjectile('red', release + timing.duetVioletDelayMs, 1);
-    this.nextAttackAt = last.born + last.duration + recovery;
-    this.showAttackCue(attack === 'duet' ? '雙燈來襲 · 先擋青燈，再打紫燈'
-      : kind === 'cyanParry' ? '青金靈燈 · 橫劍彈反' : '紫燈逼近 · 擲符擊落', now, 1100);
+    const kind = attack === 'cyan' ? 'cyanParry' : 'red';
+    const projectile = this.spawnProjectile(kind, release, side);
+    this.nextAttackAt = projectile.born + projectile.duration + recovery;
+    this.showAttackCue(kind === 'cyanParry' ? '青金靈燈 · 準時格擋可彈反' : '紫燈逼近 · 擲符擊落', now, 1400);
   }
 
   private showAttackCue(text: string, now: number, duration: number) {
@@ -1173,23 +1365,21 @@ class PuppetStageScene extends Phaser.Scene {
     }
   }
 
-  /** 胸部惹怒觸發「紙坊百鬼夜行」：怒喝閃光並於上中下三路放出紫燈夜行隊列。 */
-  private triggerPaperParade(now: number) {
-    this.cameras.main.flash(220, 140, 60, 210);
-    this.cameras.main.shake(180, 0.01);
-    this.bossRecoilAt = now;
-    this.showAttackCue('紙坊百鬼夜行 · 快擊落紫燈！', now, 1800);
-    this.dom.stance.textContent = '無禮道士！花娘發怒召喚「紙坊百鬼夜行」！';
-    for (let i = 0; i < 3; i++) {
-      const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
-      const p = this.spawnProjectile('red', now + i * 260, side);
-      p.toY = H * (0.28 + i * 0.14);
+  private drawAwakeningThreads(now: number) {
+    const t = (now - this.boss.awakenedAt) / puppetAttackTiming.phaseTurnMs;
+    const alpha = (1 - t) ** 2;
+    for (const thread of this.boss.threads) {
+      const wrist = this.posePoint(thread.anchorDx, thread.anchorDy);
+      const side = thread.topX < W / 2 ? -1 : 1;
+      this.fxFront.lineStyle(3, 0xe2c2ff, alpha)
+        .lineBetween(thread.topX, thread.topY, wrist.x + side * 100 * t, wrist.y - 170 * t - 35);
+      this.fxFront.lineBetween(wrist.x, wrist.y, wrist.x + side * (15 + 88 * t), wrist.y + 30 + 95 * t);
     }
   }
 
   private spawnProjectile(kind: LanternProjectile['kind'], now: number, side: -1 | 1) {
     const origin = kind === 'butterfly' ? this.posePoint(side * 75, -35)
-      : this.boss.phase === 1 ? this.posePoint(83, 112)
+      : this.boss.phase === 1 ? this.threadBottomPos(this.boss.threads[side === -1 ? 2 : 3])
         : this.posePoint(side * 82, side === -1 ? 102 : 60);
     // 拉開上・中・下三路空間，不再全部壓在 H - 70 底邊（對齊 S02_02 空間鐵律）
     const targetY = kind === 'butterfly'
@@ -1264,12 +1454,14 @@ class PuppetStageScene extends Phaser.Scene {
           if (g === 'perfect') this.stats.perfectGuards++;
           this.guardContacts.push({ at: now, x: lx, y: ly - 15, source: 'lantern', perfect: g === 'perfect' });
           this.hitStopUntil = Math.max(this.hitStopUntil, realMs + guardStop(g === 'perfect'));
-          if (l.kind === 'cyanParry') {
+          if (l.kind === 'cyanParry' && g === 'perfect') {
             this.stats.parries++;
             this.audio.playParryClang();
             this.paperImpact(lx, ly, 'parry', now);
-            const core = this.corePoint();
-            this.reflects.push({ fromX: lx, fromY: ly, toX: core.x, toY: core.y, born: now, duration: 280 });
+            const wrist = this.boss.threads.find((thread) => thread.hp > 0
+              && thread.id === (l.side === -1 ? 'leftWrist' : 'rightWrist'));
+            const target = wrist ? this.threadBottomPos(wrist) : this.corePoint();
+            this.reflects.push({ fromX: lx, fromY: ly, toX: target.x, toY: target.y, born: now, duration: 280, side: l.side });
           } else {
             this.sfx.play('blocked');
           }
@@ -1288,14 +1480,13 @@ class PuppetStageScene extends Phaser.Scene {
       this.fxFront.lineStyle(3, 0xffffff, 0.9).strokeCircle(x, y, 28);
       if (p >= 1) {
         this.reflects.splice(i, 1);
-        const out = applyParryReflect(this.boss, now);
+        const out = applyParryReflect(this.boss, now, rf.side);
         this.spirit = Math.min(this.maxSpirit, this.spirit + out.spiritGain);
         this.bossRecoilAt = now;
         this.bossFlashUntil = now + 130;
         this.coreHitAt = now;
-        const core = this.corePoint();
-        this.paperImpact(core.x, core.y, out.brokenThreadId ? 'snap' : 'parry', now);
-        this.feedback.number(core.x, core.y, out.damageDealt, 'core', now);
+        this.paperImpact(rf.toX, rf.toY, out.brokenThreadId ? 'snap' : 'parry', now);
+        this.feedback.number(rf.toX, rf.toY, out.damageDealt, 'core', now);
         if (out.brokenThreadId) {
           this.stats.snaps++;
           this.audio.playThreadSnap();
@@ -1310,14 +1501,11 @@ class PuppetStageScene extends Phaser.Scene {
   private updateStitchNets(now: number, realMs: number) {
     for (let i = this.stitchNets.length - 1; i >= 0; i--) {
       const net = this.stitchNets[i];
-      const p = Math.min(1, (now - net.born) / net.windupMs);
+      const elapsed = now - net.born;
+      const stage = stitchStage(elapsed);
       const aliveWebs = net.webs.filter((w) => w.hp > 0);
-      if (aliveWebs.length === 0) {
-        this.stitchNets.splice(i, 1);
-        continue;
-      }
-      this.drawSpiderwebs(net, p);
-      if (p >= 1) {
+      this.drawSpiderwebs(net, elapsed);
+      if (stage === 'impact') {
         net.webs.forEach((w) => w.sprite?.destroy());
         this.stitchNets.splice(i, 1);
         const g = guardQuality(this.inputState.warding, realMs - this.inputState.guardPressedAt);
@@ -1325,6 +1513,7 @@ class PuppetStageScene extends Phaser.Scene {
         const hit = resolvePlayerHit(dmg, g, this.ward, this.playerHp, now, { perfectAsNormal: true });
         this.playerHp -= hit.taken;
         if (hit.counted) {
+          this.audio.playStitchCue('impact');
           this.stats.hits++;
           this.cameras.main.shake(170, 0.009);
           this.feedback.number(W / 2, H * 0.44, hit.taken, 'player', now);
@@ -1341,18 +1530,26 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   /** 左右拋出「紫黑金放射狀蜘蛛網」，中央帶可射破的金色絲結核心（取代舊版下方直紅線）。 */
-  private drawSpiderwebs(net: StitchNet, progress: number) {
+  private drawSpiderwebs(net: StitchNet, elapsed: number) {
     const fx = this.fxFront;
+    const progress = Phaser.Math.Clamp((elapsed - stitchTiming.leadMs) / (stitchTiming.impactMs - stitchTiming.leadMs), 0, 1);
     const grow = Math.min(1, progress / 0.78);
     const tension = Math.max(0, (progress - 0.72) / 0.28);
 
     for (const web of net.webs) {
       if (web.hp <= 0) continue;
-      const hand = this.posePoint(web.side * 96, -24);
-      const cx = Phaser.Math.Linear(hand.x, web.x, Math.min(1, progress * 1.6));
-      const cy = Phaser.Math.Linear(hand.y, web.y, Math.min(1, progress * 1.6));
-      web.x = cx;
-      web.y = cy;
+      const hand = this.stitchHand(web.side);
+      if (elapsed < stitchTiming.leadMs) {
+        const start = web.side === net.firstSide ? 0 : stitchTiming.secondHandDelayMs;
+        const draw = Phaser.Math.Clamp((elapsed - start) / (stitchTiming.leadMs - start), 0, 1);
+        if (draw > 0) {
+          fx.lineStyle(3, 0xdbb4ff, 0.85).lineBetween(hand.x, hand.y,
+            Phaser.Math.Linear(hand.x, web.x, draw), Phaser.Math.Linear(hand.y, web.y, draw));
+          fx.fillStyle(0xfde68a, draw).fillCircle(hand.x, hand.y, 7);
+        }
+        continue;
+      }
+      const { x: cx, y: cy } = web;
 
       const radius = (68 + 145 * grow) * (1 - tension * 0.08);
 
@@ -1368,6 +1565,56 @@ class PuppetStageScene extends Phaser.Scene {
       // 中央可射破的金色絲結核心提示圈
       const hpRatio = web.hp / spiderwebTuning.coreMaxHp;
       fx.lineStyle(3, 0xfef08a, 0.45 + hpRatio * 0.5).strokeCircle(cx, cy, 28);
+      if (hpRatio < 1) {
+        fx.lineStyle(2, 0xffffff, 0.9).lineBetween(cx - 10, cy - 13, cx + 8, cy + 12);
+      }
+    }
+  }
+
+  private cancelSweep(now: number) {
+    this.stats.sweeps++;
+    this.sweep = undefined;
+    this.castAnimUntil = now;
+    this.nextAttackAt = Math.max(this.boss.staggerUntil, now + puppetSweepTiming.breakMs);
+    this.boss.staggerUntil = this.nextAttackAt;
+    this.sfx.play('interrupt');
+    this.showAttackCue('肩線已斷 · 紙心露出', now, puppetSweepTiming.breakMs);
+  }
+
+  private updateSweep(now: number, realMs: number) {
+    const sweep = this.sweep;
+    if (!sweep) return;
+    const thread = this.boss.threads.find((item) => item.id === sweep.thread);
+    if (!thread || thread.hp <= 0) {
+      this.cancelSweep(now);
+      return;
+    }
+    const elapsed = now - sweep.born;
+    const hand = this.threadBottomPos(thread);
+    this.fxFront.lineStyle(5, 0xffd98e, 0.9).lineBetween(thread.topX, thread.topY, hand.x, hand.y);
+    if (elapsed >= puppetSweepTiming.formMs) {
+      const reach = Phaser.Math.Clamp((elapsed - puppetSweepTiming.formMs)
+        / (puppetSweepTiming.impactMs - puppetSweepTiming.formMs), 0, 1);
+      this.fxFront.lineStyle(5 + reach * 8, 0xdf9dff, 0.45 + reach * 0.5)
+        .beginPath().arc(W / 2, 115, 275 + reach * 130, Math.PI * 0.16, Math.PI * 0.84).strokePath();
+    }
+    if (elapsed < puppetSweepTiming.impactMs) return;
+    this.sweep = undefined;
+    this.nextAttackAt = now + puppetSweepTiming.recoveryMs;
+    const guard = guardQuality(this.inputState.warding, realMs - this.inputState.guardPressedAt);
+    const hit = resolvePlayerHit(20, guard, this.ward, this.playerHp, now);
+    this.playerHp -= hit.taken;
+    if (hit.counted) {
+      this.stats.hits++;
+      this.audio.playStitchCue('impact');
+      this.feedback.number(W / 2, H * 0.6, hit.taken, 'player', now);
+      this.cameras.main.shake(145, 0.009);
+      if (this.playerHp <= 0) this.showEnd(false);
+    } else {
+      this.stats.guards++;
+      if (guard === 'perfect') this.stats.perfectGuards++;
+      this.sfx.play('blocked');
+      this.guardContacts.push({ at: now, x: W / 2, y: H * 0.61, source: 'ribbon', perfect: guard === 'perfect' });
     }
   }
 
@@ -1375,7 +1622,10 @@ class PuppetStageScene extends Phaser.Scene {
     const remaining = this.silkCocoons.filter((c) => c.hp > 0).length;
     this.silkCocoons = [];
     this.silkBindEndReal = 0;
+    this.audio.duckScore(1);
+    this.nextAttackAt = now + puppetAttackTiming.recoveryMs[2];
     if (remaining === 0) {
+      this.stats.binds++;
       this.boss.staggerUntil = now + 2400;
       this.bossRecoilAt = now;
       this.sfx.play('interrupt');
@@ -1390,32 +1640,6 @@ class PuppetStageScene extends Phaser.Scene {
     }
   }
 
-  private enterSilkPrison() {
-    this.inputState.reset();
-    this.setFightVisible(false);
-    this.dom.panel.hidden = true;
-    this.sfx.play('phaseTurn');
-    const entry: SurvivorEntry = {
-      hp: this.playerHp,
-      maxHp: this.maxPlayerHp,
-      theme: 'puppet',
-      onExit: (res) => this.leaveSilkPrison(res),
-    };
-    this.scene.launch('survivor', entry);
-    this.scene.pause();
-  }
-
-  private leaveSilkPrison(result: { win: boolean; hp: number }) {
-    this.scene.resume();
-    this.playerHp = Math.max(0, Math.min(this.maxPlayerHp, result.hp));
-    if (!result.win) {
-      this.showEnd(false);
-      return;
-    }
-    this.setFightVisible(true);
-    this.dom.stance.textContent = '竟能剪斷紙紮絲獄重返！乘勝追擊！';
-    this.syncHud();
-  }
 }
 
 const game = new Phaser.Game({
@@ -1425,6 +1649,6 @@ const game = new Phaser.Game({
   height: H,
   transparent: true,
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  scene: [PuppetStageScene, SurvivorScene],
+  scene: [PuppetStageScene],
 });
 setupLayout(game);

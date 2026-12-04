@@ -6,7 +6,10 @@
 export class PuppetAudio {
   private ctx?: AudioContext;
   private master?: GainNode;
+  private score?: GainNode;
   private muted = false;
+  private paused = false;
+  private line?: SpeechSynthesisUtterance;
   private bgmTimer?: number;
   private step = 0;
 
@@ -21,29 +24,35 @@ export class PuppetAudio {
     this.master = this.ctx.createGain();
     this.master.gain.value = this.muted ? 0 : 0.75;
     this.master.connect(this.ctx.destination);
+    this.score = this.ctx.createGain();
+    this.score.gain.value = 1;
+    this.score.connect(this.master);
     return this.ctx;
   }
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted && this.line) window.speechSynthesis.cancel();
     if (this.ctx && this.master) {
       this.master.gain.setTargetAtTime(muted ? 0 : 0.75, this.ctx.currentTime, 0.04);
     }
   }
 
   /** 啟動五聲音階暗黑民俗循環配樂（一階懸疑慢板 / 二階急促緊湊）。 */
-  public startBgm(getPhase: () => 1 | 2): void {
+  public startBgm(getPhase: () => 1 | 2, adaptive = false): void {
     this.stopBgm();
     this.ensureCtx();
+    this.step = 0;
     // 羽調式五聲音階頻率（Hz）：A3, C4, D4, E4, G4, A4, C5, D5
     const scale = [220, 261.63, 293.66, 329.63, 392.0, 440, 523.25, 587.33];
     const pattern1 = [0, 3, 2, 4, 3, 1, 2, 0];
     const pattern2 = [0, 5, 4, 7, 5, 3, 6, 4];
 
     const tick = () => {
-      const ctx = this.ctx;
-      if (!ctx || !this.master || this.muted || ctx.state !== 'running') return;
       const phase = getPhase();
+      this.bgmTimer = window.setTimeout(tick, adaptive ? (phase === 1 ? 312.5 : 224) : 320);
+      const ctx = this.ctx;
+      if (!ctx || !this.score || this.paused || ctx.state !== 'running') return;
       const pat = phase === 2 ? pattern2 : pattern1;
       const idx = pat[this.step % pat.length];
       const freq = scale[idx];
@@ -61,7 +70,7 @@ export class PuppetAudio {
       gain.gain.setValueAtTime(0.001, now);
       gain.gain.linearRampToValueAtTime(phase === 2 ? 0.08 : 0.06, now + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.42);
-      osc.connect(filter).connect(gain).connect(this.master);
+      osc.connect(filter).connect(gain).connect(this.score);
       osc.start(now);
       osc.stop(now + 0.44);
 
@@ -74,21 +83,92 @@ export class PuppetAudio {
         drum.frequency.exponentialRampToValueAtTime(38, now + 0.24);
         dGain.gain.setValueAtTime(0.14, now);
         dGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-        drum.connect(dGain).connect(this.master);
+        drum.connect(dGain).connect(this.score);
         drum.start(now);
         drum.stop(now + 0.3);
       }
       this.step++;
     };
 
-    this.bgmTimer = window.setInterval(tick, 320);
+    tick();
   }
 
   public stopBgm(): void {
     if (this.bgmTimer !== undefined) {
-      window.clearInterval(this.bgmTimer);
+      window.clearTimeout(this.bgmTimer);
       this.bgmTimer = undefined;
     }
+  }
+
+  public pause(): void {
+    this.paused = true;
+    if (this.line) window.speechSynthesis.pause();
+    void this.ctx?.suspend().catch(() => undefined);
+  }
+
+  public resume(): void {
+    this.paused = false;
+    if (this.line) window.speechSynthesis.resume();
+    void this.ctx?.resume().catch(() => undefined);
+  }
+
+  public duckScore(level: number): void {
+    if (!this.ctx || !this.score) return;
+    this.score.gain.setTargetAtTime(level, this.ctx.currentTime, 0.06);
+  }
+
+  public speak(text: string): void {
+    if (this.muted || !('speechSynthesis' in window)) return;
+    const speech = window.speechSynthesis;
+    const voices = speech.getVoices().filter((voice) => voice.localService && /^zh(?:-|_)/i.test(voice.lang));
+    const voice = voices.find(({ lang }) => /zh[-_]tw/i.test(lang)) ?? voices[0];
+    if (!voice) return;
+    if (this.line) speech.cancel();
+    const line = new SpeechSynthesisUtterance(text);
+    this.line = line;
+    line.voice = voice;
+    line.lang = voice.lang;
+    line.rate = 0.82;
+    const finish = () => {
+      if (this.line !== line) return;
+      this.line = undefined;
+      this.duckScore(1);
+    };
+    line.onend = line.onerror = finish;
+    this.duckScore(0.4);
+    speech.speak(line);
+  }
+
+  public playEnding(win: boolean): void {
+    this.playStitchCue(win ? 'resolve' : 'impact');
+    if (win) this.speak('帳冊在案桌底下。沿水路去寒嶺古驛。');
+  }
+
+  /** 雙網的拉絲、裂結與失衡共用弦音，靠音高走向與起音辨識。 */
+  public playStitchCue(cue: 'pull' | 'chip' | 'collapse' | 'impact' | 'resolve' | 'body'): void {
+    const ctx = this.ensureCtx();
+    if (!ctx || !this.master) return;
+    const tones = {
+      pull: [185, 340, 0.29, 0.09],
+      chip: [960, 540, 0.075, 0.09],
+      collapse: [245, 64, 0.28, 0.19],
+      impact: [205, 76, 0.17, 0.14],
+      resolve: [294, 441, 0.82, 0.13],
+      body: [330, 108, 0.10, 0.12],
+    } as const;
+    const [from, to, length, volume] = tones[cue];
+    const now = ctx.currentTime;
+    const tone = ctx.createOscillator();
+    const gain = ctx.createGain();
+    tone.type = 'triangle';
+    tone.frequency.setValueAtTime(from, now);
+    tone.frequency.exponentialRampToValueAtTime(to, now + length);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(volume, now + (cue === 'pull' ? 0.07 : 0.007));
+    gain.gain.exponentialRampToValueAtTime(0.001, now + length);
+    tone.connect(gain).connect(this.master);
+    tone.start(now);
+    tone.stop(now + length);
   }
 
   /** 紅絲牽線斷裂的脆響（高頻琴弦崩斷音）。 */

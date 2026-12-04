@@ -17,11 +17,13 @@ export interface RigState {
   staggered: boolean;
   phase: 1 | 2;
   jiggle?: { x: number; y: number };
+  wrists?: readonly { x: number; y: number; dx: number; dy: number }[];
 }
 
 const RIG_SIZES: Record<string, { w: number; h: number }> = {
   'maiden-p1': { w: 573, h: 768 },
   'maiden-p2': { w: 467, h: 768 },
+  'stitch-art-push': { w: 1024, h: 1536 },
 };
 
 export class PuppetLiveRig {
@@ -132,6 +134,16 @@ export class PuppetLiveRig {
       // 施法抬袖／雙臂展開
       oy += sleeveFactor * state.castIntensity * 54;
       ox += Math.sign(dxCenter) * sleeveFactor * state.castIntensity * 22;
+      if (state.wrists) {
+        const px = (item.u - 0.5) * combatArt.boss.width;
+        const py = (item.v - 0.5) * combatArt.boss.height;
+        for (const wrist of state.wrists) {
+          const distance = Math.hypot(px - wrist.x, py - wrist.y);
+          const weight = Math.max(0, 1 - distance / 78) ** 2;
+          ox += wrist.dx * weight * this.texW / combatArt.boss.width;
+          oy -= wrist.dy * weight * this.texH / combatArt.boss.height;
+        }
+      }
 
       // 失衡垂頭
       if (state.staggered && item.v < 0.3) {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyParryReflect,
+  applyPuppetDamage,
   applyPuppetShot,
   applySpiderwebShot,
   createPuppetBoss,
@@ -12,19 +13,36 @@ import {
   puppetTuning,
   refreshPuppetThreads,
   spiderwebTuning,
+  stitchStage,
+  stitchWristOffset,
 } from './puppetRules';
 
 describe('紙紮花娘出招節奏', () => {
-  it('一階交替練習彈反和擊落，二階才放雙燈', () => {
-    expect(Array.from({ length: 5 }, (_, i) => puppetAttackAt(1, i)))
-      .toEqual(['cyan', 'stitch', 'violet', 'butterfly', 'cyan']);
-    expect(Array.from({ length: 5 }, (_, i) => puppetAttackAt(2, i)))
-      .toEqual(['duet', 'stitch', 'silkBind', 'butterfly', 'stitch']);
+  it('合絲網只允許在亮核後、撞擊前反制', () => {
+    expect([0, 449, 450, 1799, 1800, 2000].map(stitchStage))
+      .toEqual(['lead', 'lead', 'counter', 'counter', 'impact', 'impact']);
   });
 
-  it('二階雙燈先送青燈，紫燈晚 480 ms 抵達', () => {
+  it('先抬發力側，斷線時保留接觸姿勢再卸力', () => {
+    expect(stitchWristOffset(100, true).y).toBeLessThan(0);
+    expect(stitchWristOffset(100, false)).toEqual({ x: 0, y: 0 });
+    const brokenAt = 620;
+    expect(stitchWristOffset(brokenAt, true, brokenAt)).toEqual(stitchWristOffset(brokenAt, true));
+    expect(stitchWristOffset(brokenAt + 230, true, brokenAt).y).toBeCloseTo(0);
+    expect(stitchWristOffset(brokenAt + 230, false).x).toBeGreaterThan(0);
+    expect(stitchWristOffset(2060, false)).toEqual({ x: 0, y: -0 });
+  });
+
+  it('一階先教彈反與肩線，二階才考雙網、補給與絲繭', () => {
+    expect(Array.from({ length: 5 }, (_, i) => puppetAttackAt(1, i)))
+      .toEqual(['cyan', 'sweep', 'cyan', 'sweep', 'violet']);
+    expect(Array.from({ length: 5 }, (_, i) => puppetAttackAt(2, i)))
+      .toEqual(['stitch', 'butterfly', 'cyan', 'silkBind', 'stitch']);
+  });
+
+  it('提腕放燈先於收手，飛行給玩家清楚的格擋窗口', () => {
     const t = puppetAttackTiming;
-    expect(t.duetVioletDelayMs + t.violetFlightMs - t.cyanFlightMs).toBe(480);
+    expect(t.cyanFlightMs).toBe(1200);
     expect(t.lanternWindupMs).toBeLessThan(t.lanternCastMs);
   });
 });
@@ -40,14 +58,13 @@ describe('紙紮花娘（《紙偶夜行》）核心規則', () => {
 
   it('火符對牽線有 1.5 倍燃燒傷害，切斷全部 4 條牽線後會進入失衡破防', () => {
     const boss = createPuppetBoss();
-    // 用火符連續射斷 4 條牽線（每發 9 * 1.5 = 14 傷，3 發必斷 36 HP）
+    // 每發火符 14 傷，兩發足以斷線。
     for (const t of boss.threads) {
       applyPuppetShot(boss, 'thread', 'fire', 1000, t.id);
       applyPuppetShot(boss, 'thread', 'fire', 1200, t.id);
-      applyPuppetShot(boss, 'thread', 'fire', 1400, t.id);
     }
     expect(intactThreadCount(boss)).toBe(0);
-    expect(boss.staggerUntil).toBe(1400 + puppetTuning.staggerMs);
+    expect(boss.staggerUntil).toBe(1200 + puppetTuning.staggerMs);
   });
 
   it('破防期間用雷符打中胸口「紙心魂印」會觸發高額雙倍暴擊', () => {
@@ -75,9 +92,27 @@ describe('紙紮花娘（《紙偶夜行》）核心規則', () => {
     const boss = createPuppetBoss();
     const res = applyParryReflect(boss, 2000);
     expect(res.damageDealt).toBe(puppetTuning.parryReflectDamage);
-    expect(res.brokenThreadId).toBeDefined();
+    expect(res.brokenThreadId).toBe('leftWrist');
     expect(intactThreadCount(boss)).toBe(3);
     expect(boss.tiltRad).not.toBe(0);
+  });
+
+  it('大陣傷害鎖在半血並只切換一次階段', () => {
+    const boss = createPuppetBoss();
+    boss.hp = puppetTuning.phase2Threshold + 5;
+    expect(applyPuppetDamage(boss, 500, 400)).toEqual({ applied: 5, triggeredPhase2: true });
+    expect(boss.phase).toBe(2);
+    expect(intactThreadCount(boss)).toBe(0);
+    expect(applyPuppetDamage(boss, 9, 500)).toEqual({ applied: 9, triggeredPhase2: false });
+    expect(boss.awakenedAt).toBe(400);
+  });
+
+  it('風符可打斷同側肩線，並回報擴散實際斷掉的部位', () => {
+    const boss = createPuppetBoss();
+    boss.threads[0].hp = 5;
+    const out = applyPuppetShot(boss, 'thread', 'wind', 100, 'leftWrist');
+    expect(out.brokenThreadIds).toEqual(['leftShoulder']);
+    expect(boss.threads[1].hp).toBe(puppetTuning.threadMaxHp);
   });
 
   it('一階血量降到半血門檻時會進入二階覺醒並掙脫所有牽線', () => {

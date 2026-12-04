@@ -39,9 +39,9 @@ export interface PuppetBossState {
 export const puppetTuning = {
   maxBossHp: 2600,
   /** 單條牽線耐久（火符 1.5 倍約 2～3 發就能燒斷一條）。 */
-  threadMaxHp: 36,
+  threadMaxHp: 27,
   /** 全部牽線斷裂後的破防暴露時間（毫秒）。 */
-  staggerMs: 6500,
+  staggerMs: 4000,
   /** 基礎符傷。 */
   baseShotDamage: 9,
   /** 青金靈燈彈反成功打回花娘身上的高額傷害。 */
@@ -55,27 +55,62 @@ export const puppetDifficultyModes: Record<DifficultyMode, { label: string; maxP
   challenge: { label: '挑戰模式', maxPlayerHp: 150 },
 };
 
-export type PuppetAttack = 'cyan' | 'violet' | 'duet' | 'stitch' | 'butterfly' | 'silkBind';
+export type PuppetAttack = 'cyan' | 'violet' | 'sweep' | 'stitch' | 'butterfly' | 'silkBind';
 
 const puppetAttacks: Record<1 | 2, readonly PuppetAttack[]> = {
-  1: ['cyan', 'stitch', 'violet', 'butterfly'],
-  2: ['duet', 'stitch', 'silkBind', 'butterfly', 'stitch'],
+  1: ['cyan', 'sweep', 'cyan', 'sweep', 'violet', 'butterfly'],
+  2: ['stitch', 'butterfly', 'cyan', 'silkBind'],
 };
 
 export const puppetAttackTiming = {
   firstMs: 1150,
-  phaseTurnMs: 980,
+  phaseTurnMs: 1400,
   // [舊代碼備查 2026-12-04] recoveryMs: { 1: 620, 2: 440 },
   // 調整原因：原間隔只有鬼新娘的三分之一，玩家來不及讀招與打斷紫絲；依 S02_02 拉寬至 1450 / 980 ms。
   recoveryMs: { 1: 1450, 2: 980 },
-  lanternWindupMs: 420,
+  lanternWindupMs: 620,
   lanternCastMs: 940,
-  cyanFlightMs: 2050,
+  cyanFlightMs: 1200,
   violetFlightMs: 1850,
-  duetVioletDelayMs: 680,
-  stitchWindupMs: { 1: 1850, 2: 1620 },
-  stitchRecoveryMs: 260,
 } as const;
+
+export const puppetSweepTiming = { formMs: 600, impactMs: 1250, breakMs: 1800, recoveryMs: 950 } as const;
+
+export const stitchTiming = {
+  leadMs: 450,
+  secondHandDelayMs: 190,
+  impactMs: 1800,
+  recoveryPoseMs: 260,
+  breakMs: 2000,
+} as const;
+
+export function stitchStage(elapsed: number) {
+  if (elapsed < stitchTiming.leadMs) return 'lead';
+  if (elapsed < stitchTiming.impactMs) return 'counter';
+  return 'impact';
+}
+
+export function stitchWristOffset(elapsed: number, first: boolean, brokenAt?: number) {
+  const ease = (value: number) => {
+    const t = Math.max(0, Math.min(1, value));
+    return t * t * (3 - 2 * t);
+  };
+  const pull = (at: number) => {
+    const start = first ? 0 : stitchTiming.secondHandDelayMs;
+    const raise = ease((at - start) / (stitchTiming.leadMs - start));
+    const push = ease((at - stitchTiming.leadMs) / 330);
+    return { x: raise * 16 + push * 14, y: -raise * 34 + push * 17 };
+  };
+  if (brokenAt !== undefined) {
+    const held = pull(brokenAt);
+    const release = ease((elapsed - brokenAt) / 230);
+    const drop = Math.sin(Math.PI * release) * 19;
+    return { x: held.x * (1 - release), y: held.y * (1 - release) + drop };
+  }
+  const held = pull(Math.min(elapsed, stitchTiming.impactMs));
+  const recovery = 1 - ease((elapsed - stitchTiming.impactMs) / stitchTiming.recoveryPoseMs);
+  return { x: held.x * recovery, y: held.y * recovery };
+}
 
 /** 紫黑金蜘蛛網核心耐久（火符 1.5 倍約 2 發可燒毀，一般符 3 發破網）。 */
 export const spiderwebTuning = {
@@ -97,7 +132,7 @@ export const silkBindTiming = {
   counterRealMs: 2200,
   slowFactor: 0.3,
   nodeCount: 3,
-  missDamage: 18,
+  missDamage: 12,
 } as const;
 
 export const silkBindLayout = [
@@ -106,12 +141,20 @@ export const silkBindLayout = [
   { x: 960, y: 240 },
 ] as const;
 
-/** 二階 30% 血量終極縛魂咒：3 秒蓄力、射中魂印 6 下打斷，否則拖入「紙紮絲獄」。 */
-export const puppetCurseTuning = {
-  hpRatio: 0.3,
-  chargeMs: 3000,
-  breakHits: 6,
-} as const;
+export function applyPuppetDamage(boss: PuppetBossState, damage: number, now: number) {
+  const floor = boss.phase === 1 ? puppetTuning.phase2Threshold : 0;
+  const applied = Math.max(0, Math.min(boss.hp - floor, damage));
+  boss.hp -= applied;
+  const triggeredPhase2 = boss.phase === 1 && boss.hp <= puppetTuning.phase2Threshold;
+  if (triggeredPhase2) {
+    boss.phase = 2;
+    boss.awakenedAt = now;
+    boss.staggerUntil = 0;
+    boss.tiltRad = 0;
+    for (const thread of boss.threads) thread.hp = 0;
+  }
+  return { applied, triggeredPhase2 };
+}
 
 /** 紙紮花娘胸部判定區（歸一化圖片座標 u, v），供惹怒彩蛋與彈簧晃動共用。 */
 export const puppetChestZones: Record<1 | 2, { center: { u: number; v: number }; ru: number; rv: number; sides: readonly [{ u: number; v: number }, { u: number; v: number }]; radius: number; fullness: number }> = {
@@ -172,6 +215,7 @@ export type PuppetHitZone = 'thread' | 'core' | 'body';
 export interface PuppetShotOutcome {
   damageDealt: number;
   brokenThreadId?: ThreadId;
+  brokenThreadIds?: ThreadId[];
   triggeredStagger: boolean;
   triggeredPhase2: boolean;
   spiritGain: number;
@@ -208,7 +252,7 @@ export function applyPuppetShot(
   let damageDealt = 0;
   let brokenThreadId: ThreadId | undefined;
   let triggeredStagger = false;
-  let triggeredPhase2 = false;
+  const brokenThreadIds: ThreadId[] = [];
   let spiritGain = 2;
 
   if (zone === 'thread' && targetThreadId && boss.phase === 1) {
@@ -218,13 +262,18 @@ export function applyPuppetShot(
       thread.hp = Math.max(0, thread.hp - dmg);
       // 風符擴散：順勢割傷另一條還完整的牽線
       if (element === 'wind') {
-        const neighbor = boss.threads.find((t) => t.id !== targetThreadId && t.hp > 0);
-        if (neighbor) neighbor.hp = Math.max(0, neighbor.hp - Math.round(dmg * 0.5));
+        const neighbor = boss.threads.find((t) => t.id !== targetThreadId
+          && t.id.startsWith(thread.id.startsWith('left') ? 'left' : 'right') && t.hp > 0);
+        if (neighbor) {
+          neighbor.hp = Math.max(0, neighbor.hp - Math.round(dmg * 0.5));
+          if (neighbor.hp === 0) brokenThreadIds.push(neighbor.id);
+        }
       }
       if (thread.hp === 0) {
         brokenThreadId = thread.id;
-        spiritGain += 6;
+        brokenThreadIds.unshift(thread.id);
       }
+      spiritGain += 6 * brokenThreadIds.length;
       boss.tiltRad = computePuppetTilt(boss.threads);
       // 斷線時會帶給本體少許震盪傷（6 點）
       damageDealt = 6;
@@ -242,22 +291,12 @@ export function applyPuppetShot(
     if (isCore && element === 'thunder') spiritGain += 4;
   }
 
-  const floor = boss.phase === 1 ? puppetTuning.phase2Threshold : 0;
-  const applied = Math.max(0, Math.min(boss.hp - floor, damageDealt));
-  boss.hp -= applied;
-
-  if (boss.phase === 1 && boss.hp <= puppetTuning.phase2Threshold) {
-    boss.phase = 2;
-    boss.awakenedAt = now;
-    boss.staggerUntil = 0;
-    boss.tiltRad = 0;
-    for (const t of boss.threads) t.hp = 0;
-    triggeredPhase2 = true;
-  }
+  const { applied, triggeredPhase2 } = applyPuppetDamage(boss, damageDealt, now);
 
   return {
     damageDealt: applied,
     brokenThreadId,
+    brokenThreadIds,
     triggeredStagger,
     triggeredPhase2,
     spiritGain,
@@ -280,14 +319,14 @@ export function refreshPuppetThreads(boss: PuppetBossState, now: number): boolea
  * 青金靈燈彈反結算：玩家用橫劍擋住青金靈燈後，靈燈反飛砸中花娘！
  * - 造成 95 點高額反傷，並在一階時直接炸斷 1 條最完整的牽線（若因此全斷則觸發破防）。
  */
-export function applyParryReflect(boss: PuppetBossState, now: number): PuppetShotOutcome {
+export function applyParryReflect(boss: PuppetBossState, now: number, side: -1 | 1 = -1): PuppetShotOutcome {
   let brokenThreadId: ThreadId | undefined;
   let triggeredStagger = false;
   if (boss.phase === 1) {
-    const alive = boss.threads.filter((t) => t.hp > 0);
-    if (alive.length > 0) {
-      alive[0].hp = 0;
-      brokenThreadId = alive[0].id;
+    const wrist = boss.threads.find((t) => t.id === (side === -1 ? 'leftWrist' : 'rightWrist') && t.hp > 0);
+    if (wrist) {
+      wrist.hp = 0;
+      brokenThreadId = wrist.id;
       boss.tiltRad = computePuppetTilt(boss.threads);
       if (intactThreadCount(boss) === 0) {
         boss.staggerUntil = now + puppetTuning.staggerMs;
@@ -296,18 +335,7 @@ export function applyParryReflect(boss: PuppetBossState, now: number): PuppetSho
     }
   }
 
-  const floor = boss.phase === 1 ? puppetTuning.phase2Threshold : 0;
-  const applied = Math.max(0, Math.min(boss.hp - floor, puppetTuning.parryReflectDamage));
-  boss.hp -= applied;
-  let triggeredPhase2 = false;
-  if (boss.phase === 1 && boss.hp <= puppetTuning.phase2Threshold) {
-    boss.phase = 2;
-    boss.awakenedAt = now;
-    boss.staggerUntil = 0;
-    boss.tiltRad = 0;
-    for (const t of boss.threads) t.hp = 0;
-    triggeredPhase2 = true;
-  }
+  const { applied, triggeredPhase2 } = applyPuppetDamage(boss, puppetTuning.parryReflectDamage, now);
 
   return {
     damageDealt: applied,
