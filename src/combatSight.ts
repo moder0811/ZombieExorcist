@@ -10,9 +10,13 @@ const colors = {
 };
 const ink = 0x101819;
 
+/**
+ * 畫準星。準星本身的顏色代表「底下是什麼目標」（例如紫色是打了無效），所以符種不改準星顏色，
+ * 而是在右下角加一顆小圓點（elementColor），玩家視線留在準星上也知道現在擲的是哪種符（2026-12-04，ME-06）。
+ */
 export function drawCombatSight(
   gfx: Phaser.GameObjects.Graphics, origin: Point, point: Point,
-  target: AimTarget, showGuide: boolean, hit: boolean,
+  target: AimTarget, showGuide: boolean, hit: boolean, elementColor?: number,
 ) {
   const { x, y } = point;
   const dx = x - origin.x;
@@ -42,6 +46,14 @@ export function drawCombatSight(
   }
   gfx.fillStyle(ink, 0.95).fillCircle(x, y, 3.8);
   gfx.fillStyle(color, 1).fillCircle(x, y, 1.9);
+
+  if (elementColor !== undefined) {
+    // 位置在右下 45 度、準星外框之外，不會和上下左右四條刻線重疊。
+    const px = x + radius + 6;
+    const py = y + radius + 6;
+    gfx.fillStyle(ink, 0.9).fillCircle(px, py, 5.5);
+    gfx.fillStyle(elementColor, 1).fillCircle(px, py, 3.8);
+  }
 
   if (target === 'bell' || target === 'core' || target === 'ribbon') {
     gfx.lineStyle(1.5, color, 0.95);

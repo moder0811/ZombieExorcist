@@ -21,6 +21,7 @@ import {
 } from './rageEasterEgg';
 import { createWard, isBroken, stepWard } from './ward';
 import { connectTouchControls } from './touchControls';
+import { wheelTuning } from './elementWheel';
 import { drawCombatSight, type AimTarget } from './combatSight';
 import { drawSoulSeal } from './soulSealFx';
 // [舊代碼備查 2026-12-03] import { drawRibbonStrike, drawRibbonCounter, ribbonCounterPoint, ribbonSlowFactor, rushMs } from './ribbonStrike';
@@ -233,6 +234,10 @@ class NightWatch extends Phaser.Scene {
   private sfx = new Sfx();
   private spirit = 40;
   private activeElement: 'fire' | 'thunder' | 'wind' = 'fire';
+  /** 上一種符：觸控輕點換符鈕時切回這一種。開戰預設為雷符，讓第一次輕點就有變化。 */
+  private previousElement: 'fire' | 'thunder' | 'wind' = 'thunder';
+  /** 換符扇形選單是否開著。開著時遊戲減速到 wheelTuning.slowFactor，且不能擲符、格擋（ME-06）。 */
+  private wheelOpen = false;
   private selectedUltId: UltimateId = 'five_elements_star';
   private gesture = createIdleGestureState();
   private gestureLabels: Phaser.GameObjects.Text[] = [];
@@ -384,7 +389,11 @@ class NightWatch extends Phaser.Scene {
         this.syncButtons();
       },
       pause: () => { if (this.mode === 'fight') this.pause(); },
-      cycleElement: () => this.cycleElement(),
+      // [舊代碼備查 2026-12-04] cycleElement: () => this.cycleElement(),
+      // 觸控換符改成「輕點切回上一種、按住開扇形選單」（ME-06），鍵盤 Q 仍是輪流切換。
+      toggleElement: () => this.toggleElement(),
+      setElement: (element) => this.setElement(element),
+      wheel: (open) => this.setWheelOpen(open),
       triggerUlt: () => this.tryStartUltimate(),
     });
     this.input.keyboard?.on('keydown-ONE', () => this.setElement('fire'));
@@ -480,7 +489,15 @@ class NightWatch extends Phaser.Scene {
   }
 
   private syncButtons() {
-    this.controls.sync(this.mode === 'fight', this.timeMs, this.realMs);
+    // [舊代碼備查 2026-12-04] this.controls.sync(this.mode === 'fight', this.timeMs, this.realMs);
+    // 扇形選單開著時視同沒按擲符與格擋（ME-06 定案），避免用「開選單減速」換取格擋時機。
+    this.controls.sync(this.mode === 'fight' && !this.wheelOpen, this.timeMs, this.realMs);
+  }
+
+  /** 換符扇形選單開關。關閉時重新同步按鍵，讓仍按著的另一根手指立刻恢復擲符或格擋。 */
+  private setWheelOpen(open: boolean) {
+    this.wheelOpen = open && this.mode === 'fight';
+    this.syncButtons();
   }
 
   private readPointer(pointer: Phaser.Input.Pointer) {
@@ -495,6 +512,8 @@ class NightWatch extends Phaser.Scene {
     this.whiteLanternPunished = false;
     this.spirit = 40;
     this.activeElement = 'fire';
+    this.previousElement = 'thunder';
+    this.wheelOpen = false;
     this.gesture = createIdleGestureState();
     this.gestureLabels.forEach((lbl) => lbl.setVisible(false));
     this.flyingTalismans = [];
@@ -926,9 +945,15 @@ class NightWatch extends Phaser.Scene {
 
   private setElement(el: 'fire' | 'thunder' | 'wind') {
     if (this.mode !== 'fight' || this.activeElement === el) return;
+    this.previousElement = this.activeElement;
     this.activeElement = el;
     this.showAccent(`切換${TALISMAN_SPECS[el].label}`);
     this.sfx.play('wardRecharge');
+  }
+
+  /** 觸控輕點換符鈕：切回上一種符。實戰常在兩種符之間來回，輕點一下就到位。 */
+  private toggleElement() {
+    this.setElement(this.previousElement);
   }
 
   private cycleElement() {
@@ -1829,13 +1854,16 @@ class NightWatch extends Phaser.Scene {
     // 2026-12-04：百鬼迎親的子彈時間與紅袖共用同一套「慢動作」，倍率各自從自己的表讀。
     const counterTime = this.ribbonNow()?.stage === 'counter';
     const paradeSlow = this.paradeNow()?.stage === 'counter';
-    const timeScale = this.gesture.active
+    const baseScale = this.gesture.active
       ? ULTIMATE_REGISTRY[this.gesture.ultId].bulletTimeScale
       : counterTime
         ? ribbonTiming.slowFactor
         : paradeSlow
           ? paradeTiming.slowFactor
           : 1;
+    // 扇形選單開著時減速到 0.3 倍；若同時在更慢的子彈時間（紅袖 0.25、大招 0.14），取較慢的那個，
+    // 開選單不會讓子彈時間反而變快。
+    const timeScale = this.wheelOpen ? Math.min(baseScale, wheelTuning.slowFactor) : baseScale;
     const step = inputStep * timeScale;
     this.realMs += inputStep;
     if (this.gesture.active && this.realMs >= this.gesture.expiresAt) {
@@ -1878,7 +1906,7 @@ class NightWatch extends Phaser.Scene {
     this.bossSprite.setScale(0.32);
     this.bossSprite.rotation = (move === 'bell' ? -0.055 : Math.sin(t * 2) * 0.017) + recoil * 0.12 + flinch * 0.10;
     refreshSeal(this.boss, this.timeMs);
-    if (held && !warding && !this.gesture.active && this.realMs >= this.nextShot) this.fire();
+    if (held && !warding && !this.gesture.active && !this.wheelOpen && this.realMs >= this.nextShot) this.fire();
     this.animateFire(step);
     if (this.boss.hp <= 0 || this.playerHp <= 0) {
       const win = this.playerHp > 0;
@@ -2151,8 +2179,11 @@ class NightWatch extends Phaser.Scene {
       cursor.lineStyle(2, lockColor, 0.88).strokeCircle(x, y, lr);
     }
     const confirmed = !!hit && hit.until > this.timeMs && Math.hypot(x - hit.x, y - hit.y) < 20;
+    // 小圓點顯示「下一張實際會擲出的符」：咒力不夠時會改擲聚氣符，所以和 HUD 一樣先檢查咒力。
+    const nextSpec = this.spirit >= TALISMAN_SPECS[this.activeElement].spiritCost
+      ? TALISMAN_SPECS[this.activeElement] : TALISMAN_SPECS.basic;
     drawCombatSight(cursor, this.throwOrigin(kick), this.aim, aimTarget,
-      !this.controls.warding && (this.controls.held || this.timeMs < this.aimGuideUntil), confirmed);
+      !this.controls.warding && (this.controls.held || this.timeMs < this.aimGuideUntil), confirmed, nextSpec.color);
   }
 
   private drawCoreGem(t: number) {

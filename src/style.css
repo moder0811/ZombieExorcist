@@ -204,7 +204,8 @@
 #touch-fire .ico { --ico: .46; }
 #touch-fire small { font-size: 10px; }
 /* 弧上的按鈕：中心 = 圓心 + r·(cos θ, −sin θ)，再減去自身半徑。calc 裡的 cos/sin 用預先算好的常數（-1、-0.7071、0）。 */
-#touch-guard { --size: calc(68px * var(--k)); --tone: #6ee7d2;
+/* [舊代碼備查 2026-12-04] 格擋原為 68px。格擋是時機最關鍵的按鈕（精準判定 250 ms），放大到 76px，中心位置不變。 */
+#touch-guard { --size: calc(76px * var(--k)); --tone: #6ee7d2;
   right: calc(var(--fire) / 2 + var(--r) - var(--size) / 2); bottom: calc(var(--fire) / 2 - var(--size) / 2);
   background: radial-gradient(circle at 50% 38%, #0f5a52ee, #082a27e6 75%); }
 #touch-element { --size: calc(54px * var(--k));
@@ -236,3 +237,28 @@
 #touch-pause::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; }
 /* 2026-12-04 陰界倖存戰嵌入：被拖入陰界期間收起喜堂的浮動按鈕，避免蓋住陰界左上的氣血字。 */
 body.in-nether #input-mode, body.in-nether #mute, body.in-nether #fullscreen { display: none !important; }
+
+/* ── 換符扇形選單（ME-06，2026-12-04）──
+   由 touchControls.ts 建立 #element-wheel，展開時依換符鈕中心計算三個格子的 left/top（fixed 定位）。
+   格子以自身中心對齊計算點，所以用 translate(-50%, -50%)。 */
+#element-wheel { position: fixed; inset: 0; pointer-events: none; z-index: 30; }
+#element-wheel::before { content: ""; position: absolute; inset: 0; background: #05080880; }
+.wheel-chip {
+  --size: 64px; --tone: #e9d6ac;
+  position: fixed; transform: translate(-50%, -50%) scale(.92);
+  display: grid; place-items: center; align-content: center; gap: 2px;
+  width: var(--size); height: var(--size); border-radius: 50%;
+  color: var(--tone); border: 2px solid color-mix(in srgb, var(--tone) 55%, transparent);
+  background: radial-gradient(circle at 50% 38%, #26201cf0, #0d0f0fe8 72%);
+  transition: transform 80ms ease-out, box-shadow 80ms ease-out;
+}
+.wheel-chip .ico { width: calc(var(--size) * .44); height: calc(var(--size) * .44); background-color: currentColor;
+  -webkit-mask-size: contain; mask-size: contain; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-position: center; mask-position: center; }
+.wheel-chip small { font-size: 10px; font-weight: 700; letter-spacing: .08em; }
+.wheel-chip.active { transform: translate(-50%, -50%) scale(1.18); border-color: var(--tone);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--tone) 70%, transparent); }
+.wheel-chip[data-element=fire] { --tone: #ff9a5c; }
+.wheel-chip[data-element=thunder] { --tone: #c9a2ff; }
+.wheel-chip[data-element=wind] { --tone: #6fe3b4; }
+@media (prefers-reduced-motion: reduce) { .wheel-chip { transition: none; } }
