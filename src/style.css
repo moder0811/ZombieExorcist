@@ -50,6 +50,12 @@
     linear-gradient(180deg, rgba(16, 8, 14, 0.08) 0%, rgba(16, 8, 14, 0.35) 54%, rgba(9, 13, 13, 0.94) 84%),
     url('/art/ghost-bride-defeated-rear.webp') center 15% / cover no-repeat;
 }
+#panel.win-panel.puppet-victory {
+  background:
+    linear-gradient(90deg, #0b0717c4, transparent 75%),
+    linear-gradient(0deg, #0b0717ed, transparent 56%),
+    url('/assets/puppet/paper-maiden-defeated-v2.webp') center / cover no-repeat;
+}
 #win-view { margin: .65em 0 0 .45em; border: 1px solid #cabca380; background: #101817d9; color: #f3e3c3; padding: .64em .85em; font-size: clamp(12px, 1.4vw, 16px); }
 /* [舊代碼備查 2026-12-04] #touch-aim.dragging, .touch-actions button[aria-pressed=true] { border-color: #ffee9f; background: #927449e8; } */
 #touch-aim.dragging { border-color: #ffee9f; background: #927449e8; }
@@ -77,6 +83,17 @@
 @media (max-width: 440px) {
   #boss-hud, .screen-controls #boss-hud { left: 24%; width: 52%; }
 }
+#boss-hud.bride-boss-hud, .screen-controls #boss-hud.bride-boss-hud {
+  left: auto;
+  right: max(12%, calc(env(safe-area-inset-right) + 48px));
+  width: 24%;
+}
+#boss-hud.bride-boss-hud .boss-caption {
+  gap: 4px;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+#boss-hud.bride-boss-hud .boss-caption strong { font-size: 1em; }
 #theme-preview {
   margin: .65em 0 0 .45em;
   border: 1px solid #cabca380;

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { lanternPath, lanternRadiusAt } from './lanternFx';
 import { moveTable } from './bossScript';
-import { createLanternVolley, lanternTuning, shardLocal, shardPath, shardRadius, splitLantern } from './lanternVolley';
+import { createLanternVolley, lanternAimRadii, lanternTuning, shardLocal, shardPath, shardRadius, splitLantern, volleyTimeScale } from './lanternVolley';
 
 describe('一紅一白', () => {
   it('一階單盞；二階固定雙燈同時出發、白燈晚 320 ms 抵達', () => {
@@ -25,6 +25,18 @@ describe('一紅一白', () => {
       }
       expect(crossed).toBe(true);
     }
+  });
+
+  it('一階照原速，二階雙燈在近身區減速並使用較大的描邊判定', () => {
+    const single = createLanternVolley(640, 160, 1, 0, 1280).red;
+    const { red, white } = createLanternVolley(640, 160, 2, 0, 1280);
+    expect(volleyTimeScale(1300, single)).toBe(1);
+    expect(volleyTimeScale(900, red, white)).toBe(1);
+    expect(volleyTimeScale(1000, red, white)).toBe(0.55);
+    expect(volleyTimeScale(1500, undefined, white)).toBe(0.55);
+    expect(volleyTimeScale(1770, undefined, white)).toBe(1);
+    expect(lanternAimRadii(red, red.duration * 0.75).x)
+      .toBeGreaterThan(lanternAimRadii(single, single.duration * 0.75).x + 15);
   });
 });
 

@@ -43,7 +43,7 @@ import { PlayerInput } from './playerInput';
 import { refreshHud, settlementText, showFightHud, showPanelText, ui } from './hud';
 import { countInterrupt, freshStats } from './settlement';
 import { drawChargeRing, drawLantern, drawLanternBurst, lanternPath, lanternRadius, type Burst, type Orb } from './lanternFx';
-import { createLanternVolley, lanternTuning, shardLocal, shardPath, shardRadius, splitLantern, type Shard } from './lanternVolley';
+import { createLanternVolley, lanternAimRadii, lanternTuning, shardLocal, shardPath, shardRadius, splitLantern, volleyTimeScale, type Shard } from './lanternVolley';
 import { Sfx } from './sfx';
 import {
   drawElementalBursts,
@@ -914,15 +914,7 @@ class NightWatch extends Phaser.Scene {
   }
 
   private classifyAim(x: number, y: number): AimTarget {
-    // 百鬼迎親：目標擋在所有東西前面，最先判定。判定半徑 = 顯示大小 × 0.4（觸控 × 0.5），最小 26 px。
-    if (this.script.move === 'rage') {
-      const touch = document.body.classList.contains('screen-controls');
-      for (let i = 0; i < paradeLayout.length; i++) {
-        const t = this.paradeTarget(i);
-        const r = t && paradeHitRadius(t.size, touch);
-        if (t && r && inEllipse(x, y, t.x, t.y, r, r)) return 'parade';
-      }
-    }
+    if (this.paradeHitAt(x, y)) return 'parade';
     // [舊代碼備查 2026-12-03] const ribbonRadius = document.body.classList.contains('screen-controls') ? 58 : 47;
     const ribbon = this.ribbonTarget();
     const ribbonRadius = this.ribbonRadius();
@@ -945,6 +937,23 @@ class NightWatch extends Phaser.Scene {
     if (this.boss.seal > 0 && inEllipse(x, y, this.seal.x, this.seal.y, 25, 36)) return 'veil';
     if (this.boss.seal === 0 && inEllipse(x, y, this.core.x, this.core.y, 35, 32)) return 'core';
     return this.hitsBride(x, y) ? 'body' : 'none';
+  }
+
+  private paradeHitAt(x: number, y: number) {
+    if (this.script.move !== 'rage') return undefined;
+    const touch = document.body.classList.contains('screen-controls');
+    let best: { index: number; target: NonNullable<ReturnType<NightWatch['paradeTarget']>> } | undefined;
+    let distance = Infinity;
+    for (let i = 0; i < paradeLayout.length; i++) {
+      const target = this.paradeTarget(i);
+      if (!target) continue;
+      const d = Math.hypot(target.x - x, target.y - y);
+      if (d <= paradeHitRadius(target.size, touch) && d < distance) {
+        best = { index: i, target };
+        distance = d;
+      }
+    }
+    return best;
   }
 
   /** 切換目前選用的符種。選元素符時順便記下來，之後輕點換符鈕就能從鎮魂符直接切回它。 */
@@ -1162,17 +1171,9 @@ class NightWatch extends Phaser.Scene {
       // this.sfx.play('lanternBreak');
       // }
     } else if (target === 'parade') {
-      // 射落最近的一個（同一點可能疊到兩個時只打掉一個）。
-      let best = -1;
-      let bestD = Infinity;
-      paradeLayout.forEach((_, i) => {
-        const t = this.paradeTarget(i);
-        if (!t) return;
-        const d = Math.hypot(t.x - x, t.y - y);
-        if (d < bestD) { bestD = d; best = i; }
-      });
-      if (best >= 0) {
-        const hit = this.paradeTarget(best)!;
+      const impact = this.paradeHitAt(x, y);
+      if (impact) {
+        const { index: best, target: hit } = impact;
         this.paradeBursts.push({ i: best, x: hit.x, y: hit.y, size: hit.size, at: this.realMs });
         this.paradeDown[best] = true;
         this.paradeShot[best] = true;
@@ -1351,9 +1352,14 @@ class NightWatch extends Phaser.Scene {
     for (let i = this.shards.length - 1; i >= 0; i--) {
       if (hits(this.shards[i].orb, shardRadius(this.shards[i], this.timeMs))) return { kind: 'shard', index: i };
     }
-    if (this.orb && hits(this.orb, lanternRadius(this.orb, this.timeMs))) return { kind: 'red' };
-    if (this.whiteOrb && hits(this.whiteOrb, lanternRadius(this.whiteOrb, this.timeMs))) return { kind: 'white' };
+    if (this.orb && this.hitsMainLantern(this.orb, x, y)) return { kind: 'red' };
+    if (this.whiteOrb && this.hitsMainLantern(this.whiteOrb, x, y)) return { kind: 'white' };
     return undefined;
+  }
+
+  private hitsMainLantern(orb: Orb, x: number, y: number) {
+    const r = lanternAimRadii(orb, this.timeMs);
+    return inEllipse(x, y, orb.x, orb.y, r.x, r.y);
   }
 
   /** 畫 EN-02 的白燈與分裂小燈（大紅燈仍由 drawLantern 畫）。 */
@@ -1364,10 +1370,13 @@ class NightWatch extends Phaser.Scene {
       timeMs: this.timeMs, realMs: this.realMs, width: W, height: H,
     });
     if (done.arrival) this.whiteArrival = undefined;
-    // 白燈外加一圈冷白描邊（沿用舊版白燈的提示圈），遠看也分得出紅白。
-    if (this.whiteOrb) {
-      const r = lanternRadius(this.whiteOrb, this.timeMs);
-      fx.lineStyle(3, 0xe0f2fe, 0.9).strokeCircle(this.whiteOrb.x, this.whiteOrb.y, r * 1.15);
+    // 紅圈可射，白圈提示格擋。兩圈皆沿實際判定範圍畫。
+    for (const orb of [this.orb, this.whiteOrb]) {
+      if (!orb || orb.orbitSide === undefined) continue;
+      const r = lanternAimRadii(orb, this.timeMs);
+      const color = orb === this.whiteOrb ? 0xe0f2fe : 0xff9d68;
+      fx.lineStyle(5, 0x201018, 0.8).strokeEllipse(orb.x, orb.y, r.x * 2, r.y * 2);
+      fx.lineStyle(2.5, color, 0.95).strokeEllipse(orb.x, orb.y, r.x * 2, r.y * 2);
     }
     this.shardSprites.forEach((sprite, i) => {
       const shard = this.shards[i];
@@ -1855,7 +1864,7 @@ class NightWatch extends Phaser.Scene {
         ? ribbonTiming.slowFactor
         : paradeSlow
           ? paradeTiming.slowFactor
-          : 1;
+          : volleyTimeScale(this.timeMs, this.orb, this.whiteOrb);
     // 扇形選單開著時減速到 0.3 倍；若同時在更慢的子彈時間（紅袖 0.25、大招 0.14），取較慢的那個，
     // 開選單不會讓子彈時間反而變快。
     const timeScale = this.wheelOpen ? Math.min(baseScale, wheelTuning.slowFactor) : baseScale;

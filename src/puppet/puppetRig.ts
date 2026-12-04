@@ -3,7 +3,7 @@
 // 1. 呼吸起伏與裙襬微擺（持續自然律動）。
 // 2. 施法前搖舉臂與袖口甩動（castIntensity 0→1 時雙袖向上揚起）。
 // 3. 受擊軟彈震盪與後仰（recoilAgeMs 觸發阻尼彈簧）。
-// 4. 斷線失衡傾斜（tiltRad 隨剩餘紅絲數量動態偏移）。
+// 4. 斷線失衡傾斜（tiltRad 隨剩餘紫絲數量動態偏移）。
 
 import Phaser from 'phaser';
 
@@ -20,23 +20,23 @@ export interface RigState {
 
 const RIG_SIZES: Record<string, { w: number; h: number }> = {
   'maiden-p1': { w: 573, h: 768 },
-  'maiden-p1-raise': { w: 478, h: 768 },
-  'maiden-p1-strike': { w: 585, h: 768 },
-  'maiden-p1-recover': { w: 373, h: 768 },
-  'maiden-recoil': { w: 482, h: 768 },
   'maiden-p2': { w: 515, h: 768 },
-  'maiden-rage': { w: 594, h: 768 },
 };
 
 export class PuppetLiveRig {
   private mesh!: Phaser.GameObjects.Mesh;
+  private fallback?: Phaser.GameObjects.Image;
   private bound: { vertex: Phaser.Geom.Mesh.Vertex; u: number; v: number; bx: number; by: number }[] = [];
   private currentKey = '';
   private texW = 573;
   private texH = 768;
 
   constructor(private readonly scene: Phaser.Scene, textureKey: string, x: number, y: number, scale: number) {
-    this.rebuildMesh(textureKey, x, y, scale);
+    if (scene.game.renderer.type === Phaser.WEBGL) {
+      this.rebuildMesh(textureKey, x, y, scale);
+    } else {
+      this.fallback = scene.add.image(x, y, textureKey).setScale(scale).setDepth(1.5);
+    }
   }
 
   private rebuildMesh(textureKey: string, x: number, y: number, scale: number) {
@@ -86,16 +86,26 @@ export class PuppetLiveRig {
   }
 
   public setTexture(key: string) {
+    if (this.fallback) {
+      this.fallback.setTexture(key);
+      return;
+    }
     if (key === this.currentKey) return;
     this.rebuildMesh(key, this.mesh.x, this.mesh.y, this.mesh.scaleX);
   }
 
   public setTint(color?: number) {
+    if (this.fallback) return;
     if (color === undefined) this.mesh.clearTint();
     else this.mesh.setTint(color);
   }
 
   public update(state: RigState) {
+    if (this.fallback) {
+      this.fallback.setPosition(state.centerX, state.centerY - state.castIntensity * 8)
+        .setRotation(state.tiltRad).setScale(state.scale);
+      return;
+    }
     this.mesh.setPosition(state.centerX, state.centerY);
     this.mesh.setRotation(state.tiltRad);
     this.mesh.setScale(state.scale);

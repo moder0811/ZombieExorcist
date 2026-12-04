@@ -55,14 +55,14 @@ export const puppetDifficultyModes: Record<DifficultyMode, { label: string; maxP
   challenge: { label: '挑戰模式', maxPlayerHp: 150 },
 };
 
-/** 建立 4 條初始紅絲牽線（左右肩＋左右腕）。 */
+/** 建立 4 條紫絲牽線。肩腕座標對應一階立繪的繪製尺寸。 */
 export function createInitialThreads(): PuppetThread[] {
   const maxHp = puppetTuning.threadMaxHp;
   return [
-    { id: 'leftShoulder', label: '左肩牽線', hp: maxHp, maxHp, topX: 495, topY: 16, anchorDx: -64, anchorDy: -118 },
-    { id: 'rightShoulder', label: '右肩牽線', hp: maxHp, maxHp, topX: 785, topY: 16, anchorDx: 64, anchorDy: -118 },
-    { id: 'leftWrist', label: '左腕牽線', hp: maxHp, maxHp, topX: 430, topY: 16, anchorDx: -102, anchorDy: 12 },
-    { id: 'rightWrist', label: '右腕牽線', hp: maxHp, maxHp, topX: 850, topY: 16, anchorDx: 102, anchorDy: 12 },
+    { id: 'leftShoulder', label: '左肩牽線', hp: maxHp, maxHp, topX: 495, topY: 16, anchorDx: -34, anchorDy: -63 },
+    { id: 'rightShoulder', label: '右肩牽線', hp: maxHp, maxHp, topX: 785, topY: 16, anchorDx: 76, anchorDy: -61 },
+    { id: 'leftWrist', label: '左腕牽線', hp: maxHp, maxHp, topX: 430, topY: 16, anchorDx: -88, anchorDy: -10 },
+    { id: 'rightWrist', label: '右腕牽線', hp: maxHp, maxHp, topX: 850, topY: 16, anchorDx: 38, anchorDy: 76 },
   ];
 }
 

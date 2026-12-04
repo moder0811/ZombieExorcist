@@ -2,7 +2,7 @@
 // 比喻：像打到會分裂的史萊姆——射中大紅燈不會直接消失，而是裂成兩盞小燈往左右散開再撲過來，要馬上追擊。
 // 二階固定放一紅一白：紅的照樣射，白的不能射、要用劍擋。
 // 本檔只放純資料與純函式，不碰 Phaser，方便單元測試。
-import { lanternRadiusAt, type Orb } from './lanternFx';
+import { lanternRadius, lanternRadiusAt, type Orb } from './lanternFx';
 import { scriptTiming, type Phase } from './bossScript';
 
 /**
@@ -19,6 +19,8 @@ import { scriptTiming, type Phase } from './bossScript';
  */
 export const lanternTuning = {
   whiteStaggerMs: 320,
+  nearProgress: 0.65,
+  nearSlowFactor: 0.55,
   shardFlightMs: { 1: 900, 2: 700 } as Record<Phase, number>,
   shardStaggerMs: 400,
   shardDamage: 6,
@@ -26,6 +28,20 @@ export const lanternTuning = {
   shardSpread: 110,
   whiteGuardSpirit: 8,
 };
+
+/** 只有二階交旋雙燈在最後 35% 路程觸發慢動作。 */
+export function volleyTimeScale(now: number, red?: Orb, white?: Orb) {
+  const near = (orb?: Orb) => orb?.orbitSide !== undefined
+    && now >= orb.born + orb.duration * lanternTuning.nearProgress && now < orb.born + orb.duration;
+  return near(red) || near(white) ? lanternTuning.nearSlowFactor : 1;
+}
+
+/** 紅白雙燈共用的瞄準範圍，描邊與命中判定使用相同半徑。 */
+export function lanternAimRadii(orb: Orb, now: number) {
+  const r = lanternRadius(orb, now);
+  const bonus = orb.orbitSide === undefined ? 0 : 10 + 0.14 * r;
+  return { x: Math.max(21, r) + bonus, y: Math.max(23, r * 1.12) + bonus };
+}
 
 /** 一階從鈴口放單盞紅燈，二階雙燈從鈴口兩側交旋出去。 */
 export function createLanternVolley(x: number, y: number, phase: Phase, now: number, width: number): { red: Orb; white?: Orb } {
