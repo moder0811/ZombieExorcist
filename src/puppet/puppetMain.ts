@@ -253,12 +253,18 @@ class PuppetStageScene extends Phaser.Scene {
     this.dom.challenge.onclick = () => this.startBattle('challenge');
     this.dom.mute.onclick = () => this.toggleMute();
 
-    // 螢幕操作模式切換
-    this.dom.inputMode.onclick = () => {
-      const on = !this.dom.play.classList.contains('screen-controls');
+    // 觸控／螢幕操作模式：在手機／觸控裝置預設開啟，電腦也可點左上「螢幕操作」切換
+    const setScreenControls = (on: boolean) => {
+      document.body.classList.toggle('screen-controls', on);
       this.dom.play.classList.toggle('screen-controls', on);
       this.dom.inputMode.setAttribute('aria-pressed', String(on));
+      this.dom.inputMode.textContent = on ? '鍵鼠操作' : '螢幕操作';
       this.dom.touchControls.hidden = !on || this.stageState !== 'battle';
+    };
+    setScreenControls(window.matchMedia('(pointer: coarse)').matches);
+
+    this.dom.inputMode.onclick = () => {
+      setScreenControls(!document.body.classList.contains('screen-controls'));
     };
 
     // 觸控／滑鼠螢幕按鈕綁定（擲符 / 格擋 / 換符 / 五行陣 / 暫停）
@@ -361,6 +367,7 @@ class PuppetStageScene extends Phaser.Scene {
     const spec = TALISMAN_SPECS[el];
     this.dom.pill.textContent = spec.badge;
     this.dom.pill.style.color = spec.accentHex;
+    this.dom.touchElement.dataset.element = el;
   }
 
   private startBattle(mode: DifficultyMode) {
@@ -441,6 +448,7 @@ class PuppetStageScene extends Phaser.Scene {
     const canUlt = this.spirit >= ULTIMATE_REGISTRY.five_elements_star.spiritCost && !this.ultActive;
     this.dom.touchUlt.disabled = !canUlt;
     this.dom.touchUlt.classList.toggle('ready', canUlt);
+    this.dom.touchUlt.style.setProperty('--charge', String(Math.min(1, this.spirit / ULTIMATE_REGISTRY.five_elements_star.spiritCost)));
   }
 
   /** 發動「五行五芒星大陣」（[E] 鍵或螢幕按鈕）：消耗 80 咒力，進入慢動作一筆劃結印！ */
