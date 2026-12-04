@@ -145,7 +145,7 @@ export class PuppetAudio {
   }
 
   /** 雙網的拉絲、裂結與失衡共用弦音，靠音高走向與起音辨識。 */
-  public playStitchCue(cue: 'pull' | 'chip' | 'collapse' | 'impact' | 'resolve' | 'body'): void {
+  public playStitchCue(cue: 'pull' | 'chip' | 'collapse' | 'impact' | 'resolve' | 'body' | 'release'): void {
     const ctx = this.ensureCtx();
     if (!ctx || !this.master) return;
     const tones = {
@@ -155,6 +155,7 @@ export class PuppetAudio {
       impact: [205, 76, 0.17, 0.14],
       resolve: [294, 441, 0.82, 0.13],
       body: [330, 108, 0.10, 0.12],
+      release: [122, 440, 0.22, 0.15],
     } as const;
     const [from, to, length, volume] = tones[cue];
     const now = ctx.currentTime;

@@ -7,6 +7,7 @@
 import Phaser from 'phaser';
 import { combatArt } from '../combatForeground';
 import { puppetChestZones } from './puppetRules';
+export const puppetFraming = { ...combatArt.boss, height: 420, width: 280, feetY: 564, sway: { 1: 38, 2: 63 } };
 
 export interface RigState {
   now: number;
@@ -19,12 +20,6 @@ export interface RigState {
   jiggle?: { x: number; y: number };
   wrists?: readonly { x: number; y: number; dx: number; dy: number }[];
 }
-
-const RIG_SIZES: Record<string, { w: number; h: number }> = {
-  'maiden-p1': { w: 573, h: 768 },
-  'maiden-p2': { w: 467, h: 768 },
-  'stitch-art-push': { w: 1024, h: 1536 },
-};
 
 export class PuppetLiveRig {
   private mesh!: Phaser.GameObjects.Mesh;
@@ -45,9 +40,9 @@ export class PuppetLiveRig {
   private rebuildMesh(textureKey: string, x: number, y: number, scale: number) {
     if (this.mesh) this.mesh.destroy();
     this.currentKey = textureKey;
-    const dim = RIG_SIZES[textureKey] ?? { w: 573, h: 768 };
-    this.texW = dim.w;
-    this.texH = dim.h;
+    const source = this.scene.textures.get(textureKey).getSourceImage();
+    this.texW = source.width;
+    this.texH = source.height;
 
     const cols = 14;
     const rows = 18;
@@ -111,12 +106,12 @@ export class PuppetLiveRig {
   public update(state: RigState) {
     if (this.fallback) {
       this.fallback.setPosition(state.centerX, state.centerY).setRotation(state.tiltRad)
-        .setDisplaySize(combatArt.boss.width, combatArt.boss.height);
+        .setDisplaySize(puppetFraming.width, puppetFraming.height);
       return;
     }
     this.mesh.setPosition(state.centerX, state.centerY);
     this.mesh.setRotation(state.tiltRad);
-    this.mesh.setScale(combatArt.boss.width / this.texW, combatArt.boss.height / this.texH);
+    this.mesh.setScale(puppetFraming.width / this.texW, puppetFraming.height / this.texH);
 
     const t = state.now / 1000;
     const sway = Math.sin(t * 1.45);
@@ -135,13 +130,13 @@ export class PuppetLiveRig {
       oy += sleeveFactor * state.castIntensity * 54;
       ox += Math.sign(dxCenter) * sleeveFactor * state.castIntensity * 22;
       if (state.wrists) {
-        const px = (item.u - 0.5) * combatArt.boss.width;
-        const py = (item.v - 0.5) * combatArt.boss.height;
+        const px = (item.u - 0.5) * puppetFraming.width;
+        const py = (item.v - 0.5) * puppetFraming.height;
         for (const wrist of state.wrists) {
           const distance = Math.hypot(px - wrist.x, py - wrist.y);
           const weight = Math.max(0, 1 - distance / 78) ** 2;
-          ox += wrist.dx * weight * this.texW / combatArt.boss.width;
-          oy -= wrist.dy * weight * this.texH / combatArt.boss.height;
+          ox += wrist.dx * weight * this.texW / puppetFraming.width;
+          oy -= wrist.dy * weight * this.texH / puppetFraming.height;
         }
       }
 
@@ -160,8 +155,8 @@ export class PuppetLiveRig {
         const d2 = (du * du + dv * dv) / (chest.radius * chest.radius);
         if (d2 >= 1) return;
         const w = (1 - d2) ** 2 * (side === 0 ? 1 : 0.88);
-        ox += (jx + du * this.texW * chest.fullness) * w;
-        oy -= (jy + dv * this.texH * chest.fullness) * w;
+        ox += (jx * this.texW / 512 + du * this.texW * chest.fullness) * w;
+        oy -= (jy * this.texH / 768 + dv * this.texH * chest.fullness) * w;
       });
 
       // 飄帶與裙襬擺動

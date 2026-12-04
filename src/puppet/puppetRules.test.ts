@@ -9,12 +9,16 @@ import {
   intactThreadCount,
   puppetAttackAt,
   puppetAttackTiming,
+  puppetLanternTrajectory,
   puppetChestZones,
   puppetTuning,
   refreshPuppetThreads,
   spiderwebTuning,
   stitchStage,
   stitchWristOffset,
+  stitchReleaseAt,
+  workshopParade,
+  workshopParadePoint,
 } from './puppetRules';
 
 describe('紙紮花娘出招節奏', () => {
@@ -35,15 +39,26 @@ describe('紙紮花娘出招節奏', () => {
 
   it('一階先教彈反與肩線，二階才考雙網、補給與絲繭', () => {
     expect(Array.from({ length: 5 }, (_, i) => puppetAttackAt(1, i)))
-      .toEqual(['cyan', 'sweep', 'cyan', 'sweep', 'violet']);
+      .toEqual(['cyan', 'sweep', 'violet', 'heldCyan', 'sweep']);
     expect(Array.from({ length: 5 }, (_, i) => puppetAttackAt(2, i)))
-      .toEqual(['stitch', 'butterfly', 'cyan', 'silkBind', 'stitch']);
+      .toEqual(['stitch', 'butterfly', 'lanternCross', 'silkBind', 'heldCyan']);
   });
 
   it('提腕放燈先於收手，飛行給玩家清楚的格擋窗口', () => {
     const t = puppetAttackTiming;
     expect(t.cyanFlightMs).toBe(1200);
-    expect(t.lanternWindupMs).toBeLessThan(t.lanternCastMs);
+    expect(t.heldLanternWindupMs).toBeGreaterThan(t.lanternWindupMs);
+    expect(t.crossCyanDelayMs + t.cyanFlightMs - t.violetFlightMs).toBe(400);
+    expect(puppetLanternTrajectory(1, true, 1).radius)
+      .toBeGreaterThan(puppetLanternTrajectory(0.75, true, 1).radius * 2);
+  });
+
+  it('兩張網依手勢分開擲出，紙獅在兩側面具之後抵達', () => {
+    expect(stitchReleaseAt(false) - stitchReleaseAt(true)).toBe(145);
+    expect(workshopParadePoint(2, workshopParade.units[2].start - 1)).toBeUndefined();
+    expect(workshopParadePoint(0, 2210)?.arrived).toBe(true);
+    expect(workshopParadePoint(2, 2210)?.arrived).toBe(false);
+    expect(workshopParadePoint(2, 3720)?.arrived).toBe(true);
   });
 });
 
@@ -136,8 +151,8 @@ describe('紙紮花娘（《紙偶夜行》）核心規則', () => {
 
   it('花娘二階胸部判定與視覺飽滿度大於一階，且節奏空檔已拉寬', () => {
     expect(puppetChestZones[2].fullness).toBeGreaterThan(puppetChestZones[1].fullness);
-    expect(inPuppetChest(0.48, 0.36, 1)).toBe(true);
-    expect(inPuppetChest(0.50, 0.32, 2)).toBe(true);
+    expect(inPuppetChest(0.49, 0.253, 1)).toBe(true);
+    expect(inPuppetChest(0.55, 0.269, 2)).toBe(true);
     expect(inPuppetChest(0.1, 0.9, 1)).toBe(false);
     expect(puppetAttackTiming.recoveryMs[1]).toBe(1450);
     expect(puppetAttackTiming.recoveryMs[2]).toBe(980);

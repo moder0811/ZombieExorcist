@@ -55,11 +55,11 @@ export const puppetDifficultyModes: Record<DifficultyMode, { label: string; maxP
   challenge: { label: '挑戰模式', maxPlayerHp: 150 },
 };
 
-export type PuppetAttack = 'cyan' | 'violet' | 'sweep' | 'stitch' | 'butterfly' | 'silkBind';
+export type PuppetAttack = 'cyan' | 'heldCyan' | 'lanternCross' | 'violet' | 'sweep' | 'stitch' | 'butterfly' | 'silkBind';
 
 const puppetAttacks: Record<1 | 2, readonly PuppetAttack[]> = {
-  1: ['cyan', 'sweep', 'cyan', 'sweep', 'violet', 'butterfly'],
-  2: ['stitch', 'butterfly', 'cyan', 'silkBind'],
+  1: ['cyan', 'sweep', 'violet', 'heldCyan', 'sweep', 'butterfly'],
+  2: ['stitch', 'butterfly', 'lanternCross', 'silkBind', 'heldCyan'],
 };
 
 export const puppetAttackTiming = {
@@ -69,16 +69,58 @@ export const puppetAttackTiming = {
   // 調整原因：原間隔只有鬼新娘的三分之一，玩家來不及讀招與打斷紫絲；依 S02_02 拉寬至 1450 / 980 ms。
   recoveryMs: { 1: 1450, 2: 980 },
   lanternWindupMs: 620,
-  lanternCastMs: 940,
+  heldLanternWindupMs: 1030,
+  lanternReleasePoseMs: 320,
+  crossCyanDelayMs: 1050,
   cyanFlightMs: 1200,
   violetFlightMs: 1850,
 } as const;
+
+/** 青燈先被線牽在手旁，放手後向外拉弧，再以透視加速撞向鏡頭。 */
+export function puppetLanternTrajectory(progress: number, cyan: boolean, side: -1 | 1) {
+  const t = Math.max(0, Math.min(1, progress));
+  const distance = cyan ? 0.38 * t + 0.62 * t ** 3 : 0.62 * t + 0.38 * t ** 2;
+  const bow = Math.sin(Math.PI * t);
+  return {
+    distance,
+    lateral: side * bow * (cyan ? 118 : 88),
+    lift: -bow * (cyan ? 112 : 54),
+    radius: cyan ? 14 + 40 * t ** 2 + 55 * t ** 6 : 17 + 37 * t ** 2 + 21 * t ** 5,
+  };
+}
+
+export const workshopParade = {
+  missDamage: 8,
+  units: [
+    { kind: 'mask', hp: 1, start: 480, duration: 1730, fromX: 140, fromY: 182, toX: 462, toY: 374 },
+    { kind: 'mask', hp: 1, start: 1120, duration: 1640, fromX: 1140, fromY: 176, toX: 828, toY: 365 },
+    { kind: 'beast', hp: 2, start: 1860, duration: 1860, fromX: 638, fromY: 378, toX: 644, toY: 473 },
+  ],
+} as const;
+
+export function workshopParadePoint(index: number, elapsed: number) {
+  const unit = workshopParade.units[index];
+  if (!unit || elapsed < unit.start) return;
+  const t = Math.min(1, (elapsed - unit.start) / unit.duration);
+  const travel = 0.58 * t + 0.42 * t ** 2;
+  const beast = unit.kind === 'beast';
+  return {
+    x: unit.fromX + (unit.toX - unit.fromX) * travel,
+    y: unit.fromY + (unit.toY - unit.fromY) * travel - Math.sin(t * Math.PI) * (beast ? 23 : 58),
+    size: (beast ? 60 : 40) + (beast ? 109 : 71) * t ** 1.6,
+    rotation: beast ? 0 : Math.sin(t * Math.PI * 2) * 0.17,
+    alpha: Math.min(1, t * 10),
+    arrived: t >= 1,
+  };
+}
 
 export const puppetSweepTiming = { formMs: 600, impactMs: 1250, breakMs: 1800, recoveryMs: 950 } as const;
 
 export const stitchTiming = {
   leadMs: 450,
   secondHandDelayMs: 190,
+  secondReleaseDelayMs: 145,
+  throwMs: 210,
   impactMs: 1800,
   recoveryPoseMs: 260,
   breakMs: 2000,
@@ -98,7 +140,8 @@ export function stitchWristOffset(elapsed: number, first: boolean, brokenAt?: nu
   const pull = (at: number) => {
     const start = first ? 0 : stitchTiming.secondHandDelayMs;
     const raise = ease((at - start) / (stitchTiming.leadMs - start));
-    const push = ease((at - stitchTiming.leadMs) / 330);
+    const releaseAt = stitchReleaseAt(first);
+    const push = ease((at - releaseAt) / 170);
     return { x: raise * 16 + push * 14, y: -raise * 34 + push * 17 };
   };
   if (brokenAt !== undefined) {
@@ -110,6 +153,10 @@ export function stitchWristOffset(elapsed: number, first: boolean, brokenAt?: nu
   const held = pull(Math.min(elapsed, stitchTiming.impactMs));
   const recovery = 1 - ease((elapsed - stitchTiming.impactMs) / stitchTiming.recoveryPoseMs);
   return { x: held.x * recovery, y: held.y * recovery };
+}
+
+export function stitchReleaseAt(first: boolean) {
+  return stitchTiming.leadMs + (first ? 0 : stitchTiming.secondReleaseDelayMs);
 }
 
 /** 紫黑金蜘蛛網核心耐久（火符 1.5 倍約 2 發可燒毀，一般符 3 發破網）。 */
@@ -158,9 +205,9 @@ export function applyPuppetDamage(boss: PuppetBossState, damage: number, now: nu
 
 /** 紙紮花娘胸部判定區（歸一化圖片座標 u, v），供惹怒彩蛋與彈簧晃動共用。 */
 export const puppetChestZones: Record<1 | 2, { center: { u: number; v: number }; ru: number; rv: number; sides: readonly [{ u: number; v: number }, { u: number; v: number }]; radius: number; fullness: number }> = {
-  1: { center: { u: 0.48, v: 0.36 }, ru: 0.14, rv: 0.08, sides: [{ u: 0.41, v: 0.37 }, { u: 0.55, v: 0.37 }], radius: 0.095, fullness: 0.04 },
+  1: { center: { u: 0.49, v: 0.253 }, ru: 0.095, rv: 0.051, sides: [{ u: 0.455, v: 0.256 }, { u: 0.527, v: 0.256 }], radius: 0.086, fullness: 0.25 },
   // 二階胸部視覺更加飽滿突出（S02_01 鐵律）
-  2: { center: { u: 0.50, v: 0.32 }, ru: 0.16, rv: 0.095, sides: [{ u: 0.42, v: 0.33 }, { u: 0.58, v: 0.33 }], radius: 0.105, fullness: 0.24 },
+  2: { center: { u: 0.55, v: 0.269 }, ru: 0.14, rv: 0.075, sides: [{ u: 0.495, v: 0.278 }, { u: 0.601, v: 0.278 }], radius: 0.101, fullness: 0.30 },
 };
 
 /** 判斷圖片歸一化座標 (u, v) 是否命中花娘胸部區域。 */
@@ -178,10 +225,10 @@ export function puppetAttackAt(phase: 1 | 2, index: number) {
 export function createInitialThreads(): PuppetThread[] {
   const maxHp = puppetTuning.threadMaxHp;
   return [
-    { id: 'leftShoulder', label: '左肩牽線', hp: maxHp, maxHp, topX: 495, topY: 16, anchorDx: -34, anchorDy: -63 },
-    { id: 'rightShoulder', label: '右肩牽線', hp: maxHp, maxHp, topX: 785, topY: 16, anchorDx: 76, anchorDy: -61 },
-    { id: 'leftWrist', label: '左腕牽線', hp: maxHp, maxHp, topX: 430, topY: 16, anchorDx: -88, anchorDy: -10 },
-    { id: 'rightWrist', label: '右腕牽線', hp: maxHp, maxHp, topX: 850, topY: 16, anchorDx: 38, anchorDy: 76 },
+    { id: 'leftShoulder', label: '左肩牽線', hp: maxHp, maxHp, topX: 495, topY: 16, anchorDx: -27, anchorDy: -153 },
+    { id: 'rightShoulder', label: '右肩牽線', hp: maxHp, maxHp, topX: 785, topY: 16, anchorDx: 46, anchorDy: -149 },
+    { id: 'leftWrist', label: '左腕牽線', hp: maxHp, maxHp, topX: 430, topY: 16, anchorDx: -69, anchorDy: -127 },
+    { id: 'rightWrist', label: '右腕牽線', hp: maxHp, maxHp, topX: 850, topY: 16, anchorDx: 26, anchorDy: -79 },
   ];
 }
 
