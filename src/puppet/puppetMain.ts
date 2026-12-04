@@ -416,7 +416,7 @@ class PuppetStageScene extends Phaser.Scene {
     this.audio.startBgm(() => this.boss.phase);
 
     this.dom.panel.hidden = true;
-    this.dom.panel.classList.remove('win-panel', 'puppet-victory');
+    this.dom.panel.classList.remove('puppet-title', 'win-panel', 'puppet-victory');
     this.dom.bossHud.hidden = false;
     this.dom.hud.hidden = false;
     this.dom.keys.hidden = false;

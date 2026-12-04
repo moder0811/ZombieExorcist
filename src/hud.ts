@@ -9,6 +9,7 @@ export const ui = {
   /** 首頁的挑戰模式按鈕（ME-02）。只在首頁出現，其他面板一律藏起來。 */
   challenge: element<HTMLButtonElement>('challenge'),
   winView: element<HTMLButtonElement>('win-view'),
+  nextChapter: element<HTMLAnchorElement>('next-chapter'),
   phase: element('phase'), boss: element<HTMLProgressElement>('boss'),
   ward: element<HTMLProgressElement>('ward'), hp: element<HTMLProgressElement>('hp'),
   spirit: element<HTMLProgressElement>('spirit'), spiritVal: element('spirit-val'),
@@ -77,11 +78,12 @@ export function showPanelText(title: string, description: string, action: string
   }
   ui.panel.classList.toggle('win-panel', isWin);
   ui.panel.classList.remove('win-rear');
+  ui.nextChapter.hidden = !isWin;
   showFightHud(false);
   ui.title.textContent = title;
   ui.description.textContent = description;
   ui.action.textContent = action;
-  ui.action.focus({ preventScroll: true });
+  (isWin ? ui.nextChapter : ui.action).focus({ preventScroll: true });
 }
 
 // [舊代碼備查 2026-12-03] export type BattleStats = { timeMs; interrupts; hits; guards; perfectGuards };

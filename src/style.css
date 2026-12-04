@@ -57,6 +57,24 @@
     url('/assets/puppet/paper-maiden-defeated-v2.webp') center / cover no-repeat;
 }
 #win-view { margin: .65em 0 0 .45em; border: 1px solid #cabca380; background: #101817d9; color: #f3e3c3; padding: .64em .85em; font-size: clamp(12px, 1.4vw, 16px); }
+#next-chapter {
+  display: inline-block;
+  margin: .7em .45em 0 0;
+  padding: .75em 1em;
+  border: 1px solid #eee2bb;
+  color: #141611;
+  background: #dbbb79;
+  font-size: clamp(13px, 1.3vw, 17px);
+  font-weight: 700;
+  text-decoration: none;
+}
+#next-chapter:hover { background: #f5d995; }
+#next-chapter:focus-visible, #back-bride:focus-visible { outline: 2px solid #ded0fa; outline-offset: 4px; }
+#panel.win-panel:has(#next-chapter) #action {
+  background: #101817d9;
+  border-color: #cabca380;
+  color: #f3e3c3;
+}
 /* [舊代碼備查 2026-12-04] #touch-aim.dragging, .touch-actions button[aria-pressed=true] { border-color: #ffee9f; background: #927449e8; } */
 #touch-aim.dragging { border-color: #ffee9f; background: #927449e8; }
 @media (orientation: portrait) {
@@ -114,6 +132,44 @@
     align-items: end;
     padding: 0 18px max(28px, env(safe-area-inset-bottom));
     background: linear-gradient(180deg, transparent 0%, transparent 52%, #090d0dd9 68%, #090d0d 82%);
+  }
+}
+
+#panel.puppet-title {
+  --chapter-art: url('/assets/puppet/puppet-chapter-cover.webp');
+  background:
+    linear-gradient(90deg, #0d0916ed 0%, #0d091690 35%, transparent 68%),
+    var(--chapter-art) 68% center / cover no-repeat #0d0916;
+  padding: clamp(20px, 5vw, 70px);
+}
+.puppet-title .panel-copy { max-width: min(43%, 26rem); }
+.puppet-title .chapter { color: #ccb8e8; }
+.puppet-title h1 { color: #f5edf9; font-size: clamp(36px, 6.4vw, 96px); line-height: 1.08; }
+.puppet-title #description { color: #ede2f3; line-height: 1.65; }
+.puppet-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.puppet-title #action { color: #180e25; background: #d9c5ee; border-color: #ede0fc; }
+.puppet-title #action:hover { background: #f2e4ff; }
+.puppet-title #challenge { margin-left: 0; color: #f1e4fa; background: #20152fe8; border-color: #a58bb7; }
+.puppet-title #challenge:hover { background: #3a254e; }
+#back-bride {
+  display: inline-block;
+  margin-top: 14px;
+  color: #dfccec;
+  font-size: clamp(12px, 1.2vw, 15px);
+  text-underline-offset: .22em;
+}
+@media (orientation: portrait) {
+  #panel.puppet-title {
+    align-content: end;
+    background:
+      linear-gradient(0deg, #0d0916 0%, #0d0916ef 23%, transparent 58%),
+      var(--chapter-art) 84% center / cover no-repeat #0d0916;
+    padding: 20px 20px max(24px, env(safe-area-inset-bottom));
+  }
+  .puppet-title .panel-copy { max-width: min(100%, 27rem); }
+  #stage:has(.puppet-title) :is(#input-mode, #mute) {
+    position: fixed;
+    top: max(3%, env(safe-area-inset-top));
   }
 }
 
