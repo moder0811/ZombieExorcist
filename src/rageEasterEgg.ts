@@ -34,13 +34,14 @@ export function inChest(variant: BrideVariant, p: Point) {
  * - 魂印露出（可打）期間不累計，避免認真打魂印時打偏的符誤觸。
  * - 觸發後計數歸零；同一階段只觸發一次。
  */
-export const rageTuning = { windowMs: 3000, threshold: 8, chance: 0.25 };
+export const rageTuning = { windowMs: 3800, threshold: 5, chance: 0.45 };
 
 export type RageHitResult = 'paused' | 'spent' | 'counted' | 'trigger';
 
 /** 建立惹怒計數器。rand 預設 Math.random，測試時傳入固定序列。 */
 export function createRageMeter(rand: () => number = Math.random) {
   let hits: number[] = [];
+  let hitPhase: number | undefined;
   const spent = new Set<number>();
   return {
     /**
@@ -48,12 +49,15 @@ export function createRageMeter(rand: () => number = Math.random) {
      * @param now 遊戲毫秒；@param phase 目前階段；@param coreExposed 魂印是否露出可打。
      */
     hit(now: number, phase: number, coreExposed: boolean): RageHitResult {
+      if (phase !== hitPhase) {
+        hits = [];
+        hitPhase = phase;
+      }
       if (coreExposed) return 'paused';
       if (spent.has(phase)) return 'spent';
       // 滑動時間窗：只留最近 windowMs 內的命中。
       hits = hits.filter((at) => now - at < rageTuning.windowMs);
       hits.push(now);
-      if (hits.length < rageTuning.threshold) return 'counted';
       // 剛好到門檻的那一下不擲骰，「門檻之後每多 1 下」才有機率。
       if (hits.length > rageTuning.threshold && rand() < rageTuning.chance) {
         hits = [];
@@ -65,7 +69,7 @@ export function createRageMeter(rand: () => number = Math.random) {
     /** 目前時間窗內的命中數（給除錯與測試）。 */
     count(now: number) { return hits.filter((at) => now - at < rageTuning.windowMs).length; },
     /** 重新開戰時清空。 */
-    reset() { hits = []; spent.clear(); },
+    reset() { hits = []; hitPhase = undefined; spent.clear(); },
   };
 }
 

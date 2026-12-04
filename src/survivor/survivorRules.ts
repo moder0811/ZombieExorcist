@@ -35,17 +35,17 @@ export const room = {
 
 /**
  * 試玩假設（全部待製作者試玩後調整）。
- * - 移動：320 px/s，約 3.3 秒橫越地板，是跳屍平均速度的 2.1 倍。
+ * - 移動：320 px/s，約 3.3 秒橫越地板。
  *   [舊代碼備查 2026-12-04] 260 px/s（約 4.1 秒橫越）：跳屍提速到約 155 px/s 後，鍵盤試玩覺得遲緩。
  * - 搖桿：手指或滑鼠按下處為圓心，拉 40 px 達全速，10 px 內不動（避免手抖就亂走）。
  *   [舊代碼備查 2026-12-04] 拉 70 px 才全速：滑鼠隨手拖 20 px 只有 17% 速度，試玩覺得遲緩。
- * - 自動擲符：每 0.55 秒一張，射程 460 px，追蹤目標；殭屍 2 下死。
- * - 跳屍：停 0.4 秒 → 蹲（預告）0.28 秒 → 空中 0.42 秒，一跳最遠 170 px（平均約 155 px/s）。落地時 30 px 內被壓到扣 10。
+ * - 自動擲符：每 0.45 秒一張，射程 460 px，追蹤目標。殭屍需要 3 下，維持清怪壓力。
+ * - 跳屍：停 0.4 秒 → 蹲（預告）0.28 秒 → 空中 0.46 秒，一跳最遠 145 px（整個週期平均約 127 px/s）。落地時 30 px 內被壓到扣 10。
  *   [舊代碼備查 2026-12-04] 停 0.65 秒、一跳 130 px（約 96 px/s）：道士 260 px/s 邊走邊打，殭屍追不上，實測 0 受擊。
  * - 斷結伏兵（docs/25 殭屍壓力第 1 題 C）：每斷一個結，在玩家周圍 260 px 冒出 3 隻，不受同屏上限限制。
  * - 受擊後 0.7 秒無敵，避免同一隻連續壓兩次。
  * - 生怪：開場 3 隻，之後每 4 秒補 1 隻，同屏最多 5 隻。
- * - 紅線：分三個結，各 4 下（共 12 下，約 6.6 秒的擲符量，加上跑圖約 12 秒）。三種選結方式見 LineMode。
+ * - 紅線：分三個結，各 4 下（共 12 下）。三種選結方式見 LineMode。
  *   [舊代碼備查 2026-12-04] 舊版只有出口一條紅線、5 下斷開；實測 4 秒就出門、0 受擊，沒有壓力。
  */
 export const survivorTuning = {
@@ -56,14 +56,14 @@ export const survivorTuning = {
   // [舊代碼備查 2026-12-04] joystickRadius: 70,
   joystickRadius: 40,
   joystickDeadZone: 10,
-  fireIntervalMs: 550,
+  fireIntervalMs: 450,
   fireRange: 460,
   talismanSpeed: 950,
   talismanHitRadius: 24,
-  zombieHp: 2,
+  zombieHp: 3,
   zombieRadius: 18,
   // [舊代碼備查 2026-12-04] hop: { restMs: 650, crouchMs: 280, airMs: 420, distance: 130, height: 46 },
-  hop: { restMs: 400, crouchMs: 280, airMs: 420, distance: 170, height: 46 },
+  hop: { restMs: 400, crouchMs: 280, airMs: 460, distance: 145, height: 46 },
   contactRadius: 30,
   contactDamage: 10,
   invulnMs: 700,

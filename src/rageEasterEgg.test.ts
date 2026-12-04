@@ -10,24 +10,23 @@ const spam = (meter: ReturnType<typeof createRageMeter>, n: number, phase = 1, s
   Array.from({ length: n }, (_, i) => meter.hit(start + i * 185, phase, coreExposed));
 
 describe('惹怒計數', () => {
-  it('門檻前（含第 8 下）不會觸發，即使骰子每次都中', () => {
+  it('到第 5 下為止不擲骰，即使骰子每次都中', () => {
     const r = spam(createRageMeter(() => 0), rageTuning.threshold);
     expect(r.every((x) => x === 'counted')).toBe(true);
   });
 
-  it('第 9 下起每下 25%：骰到 < 0.25 才觸發', () => {
-    const rolls = [0.9, 0.5, 0.1];
+  it('第 6 下起每下 45%，擲到門檻值本身不觸發', () => {
+    const rolls = [0.9, 0.45, 0.44];
     const meter = createRageMeter(() => rolls.shift() ?? 0.9);
-    const r = spam(meter, 11);
-    expect(r.slice(8)).toEqual(['counted', 'counted', 'trigger']);
+    const r = spam(meter, 8);
+    expect(r.slice(5)).toEqual(['counted', 'counted', 'trigger']);
   });
 
-  // 每 450 ms 一下：3 秒窗內最多 7 下（0、450 … 2700），湊不滿 8。（初版寫 400 ms，窗內剛好 8 下，算錯已更正）
-  it('3 秒時間窗：慢慢打（每 450 ms 一下）永遠湊不滿 8 下', () => {
+  it('慢慢打（每秒一下）無法在 3.8 秒內累積到門檻', () => {
     const meter = createRageMeter(() => 0);
-    const r = Array.from({ length: 40 }, (_, i) => meter.hit(i * 450, 1, false));
+    const r = Array.from({ length: 40 }, (_, i) => meter.hit(i * 1000, 1, false));
     expect(r.includes('trigger')).toBe(false);
-    expect(meter.count(39 * 450)).toBeLessThan(rageTuning.threshold);
+    expect(meter.count(39000)).toBeLessThan(rageTuning.threshold);
   });
 
   it('魂印露出時不計數', () => {
@@ -38,13 +37,20 @@ describe('惹怒計數', () => {
 
   it('同一階段只觸發一次；換階段可以再觸發', () => {
     const meter = createRageMeter(() => 0);
-    const first = spam(meter, 9, 1);
-    expect(first[8]).toBe('trigger');
+    const first = spam(meter, 6, 1);
+    expect(first[5]).toBe('trigger');
     expect(spam(meter, 20, 1, 10000).every((x) => x === 'spent')).toBe(true);
-    expect(spam(meter, 9, 2, 20000)[8]).toBe('trigger');
+    expect(spam(meter, 6, 2, 20000)[5]).toBe('trigger');
   });
 
-  it('狂打時平均約 2 秒內觸發（固定種子 2,000 次）', () => {
+  it('前一階段未觸發的命中數不帶入下一階段', () => {
+    const meter = createRageMeter(() => 0);
+    spam(meter, 5);
+    expect(meter.hit(1000, 2, false)).toBe('counted');
+    expect(meter.count(1000)).toBe(1);
+  });
+
+  it('持續命中時平均約 1.2 秒觸發（固定種子 2,000 次）', () => {
     let seed = 7;
     const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     let total = 0;
@@ -55,8 +61,8 @@ describe('惹怒計數', () => {
       total += i * 185;
     }
     const avg = total / 2000;
-    expect(avg).toBeGreaterThan(1500);
-    expect(avg).toBeLessThan(2400);
+    expect(avg).toBeGreaterThan(1050);
+    expect(avg).toBeLessThan(1250);
   });
 });
 
