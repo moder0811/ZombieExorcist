@@ -2,12 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   applyParryReflect,
   applyPuppetShot,
+  applySpiderwebShot,
   createPuppetBoss,
+  inPuppetChest,
   intactThreadCount,
   puppetAttackAt,
   puppetAttackTiming,
+  puppetChestZones,
   puppetTuning,
   refreshPuppetThreads,
+  spiderwebTuning,
 } from './puppetRules';
 
 describe('紙紮花娘出招節奏', () => {
@@ -15,7 +19,7 @@ describe('紙紮花娘出招節奏', () => {
     expect(Array.from({ length: 5 }, (_, i) => puppetAttackAt(1, i)))
       .toEqual(['cyan', 'stitch', 'violet', 'butterfly', 'cyan']);
     expect(Array.from({ length: 5 }, (_, i) => puppetAttackAt(2, i)))
-      .toEqual(['duet', 'stitch', 'duet', 'butterfly', 'stitch']);
+      .toEqual(['duet', 'stitch', 'silkBind', 'butterfly', 'stitch']);
   });
 
   it('二階雙燈先送青燈，紫燈晚 480 ms 抵達', () => {
@@ -84,5 +88,23 @@ describe('紙紮花娘（《紙偶夜行》）核心規則', () => {
     expect(boss.phase).toBe(2);
     expect(boss.hp).toBe(puppetTuning.phase2Threshold);
     expect(intactThreadCount(boss)).toBe(0);
+  });
+
+  it('火符對紫黑金蜘蛛網核心有 1.5 倍破網加成，且 2 發可燒毀絲結', () => {
+    const first = applySpiderwebShot(spiderwebTuning.coreMaxHp, 'fire');
+    expect(first.damage).toBe(14);
+    expect(first.broken).toBe(false);
+    const second = applySpiderwebShot(first.nextHp, 'fire');
+    expect(second.broken).toBe(true);
+    expect(second.nextHp).toBe(0);
+  });
+
+  it('花娘二階胸部判定與視覺飽滿度大於一階，且節奏空檔已拉寬', () => {
+    expect(puppetChestZones[2].fullness).toBeGreaterThan(puppetChestZones[1].fullness);
+    expect(inPuppetChest(0.48, 0.36, 1)).toBe(true);
+    expect(inPuppetChest(0.50, 0.32, 2)).toBe(true);
+    expect(inPuppetChest(0.1, 0.9, 1)).toBe(false);
+    expect(puppetAttackTiming.recoveryMs[1]).toBe(1450);
+    expect(puppetAttackTiming.recoveryMs[2]).toBe(980);
   });
 });

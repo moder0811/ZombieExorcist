@@ -1,6 +1,7 @@
 // 《紙偶夜行：紙紮花娘》完整戰鬥主控台（對齊鬼新娘規格：HTML HUD 血條、底部觸控／鍵盤按鈕、Live Mesh 骨架動畫、五行五芒星大招與四種招式）。
 import '../style.css';
 import Phaser from 'phaser';
+import { createCandleFlicker, ensureGlowTexture, lanternSpots, type CandleFlicker } from '../candleLight';
 import { drawCombatSight, type AimTarget } from '../combatSight';
 import { combatArt, combatSwordPose, combatThrowOrigin, combatThrowPose } from '../combatForeground';
 import { drawGuardContact, guardQuality, guardStop, perfectGuardMs, type GuardContact } from '../guardContact';
@@ -8,9 +9,11 @@ import { HitFeedback } from '../hitFeedback';
 import { enterFullscreenLandscape, setupLayout } from '../layout';
 import { resolvePlayerHit } from '../playerHit';
 import { PlayerInput } from '../playerInput';
+import { createJiggle, createRageMeter, fanService } from '../rageEasterEgg';
 import { healPlayer, healTuning, inEllipse, type DifficultyMode } from '../rules';
 import { Sfx } from '../sfx';
 import { drawSoulSeal } from '../soulSealFx';
+import { SurvivorScene, type SurvivorEntry } from '../survivor/SurvivorScene';
 import { cycleTarget, defaultElemental, defaultTalisman, keyTarget, resolveThrow, toggleTarget, type ElementalTalisman } from '../talismanChoice';
 import {
   drawElementalBursts,
@@ -20,20 +23,26 @@ import {
   type FlyingTalisman,
   type TalismanElement,
 } from '../talismanFx';
-import { ULTIMATE_REGISTRY, type GestureNode } from '../ultimates';
+import { drawUltimateExplosion, ULTIMATE_REGISTRY, type GestureNode, type UltimateExplosionFx } from '../ultimates';
 import { createWard, stepWard, type Ward } from '../ward';
 import { PuppetAudio } from './puppetAudio';
 import { PuppetLiveRig } from './puppetRig';
 import {
   applyParryReflect,
   applyPuppetShot,
+  applySpiderwebShot,
   createPuppetBoss,
+  inPuppetChest,
   intactThreadCount,
+  puppetCurseTuning,
   puppetDifficultyModes,
   puppetAttackAt,
   puppetAttackTiming,
   puppetTuning,
   refreshPuppetThreads,
+  silkBindLayout,
+  silkBindTiming,
+  spiderwebTuning,
   type PuppetBossState,
   type PuppetThread,
 } from './puppetRules';
@@ -80,6 +89,8 @@ function projectilePoint(projectile: LanternProjectile, now: number) {
 interface StitchNet {
   born: number;
   windupMs: number;
+  /** 左右兩張蜘蛛網的核心血量（歸零代表該側蜘蛛網已被玩家符咒燒毀）。 */
+  webs: { side: -1 | 1; x: number; y: number; hp: number; sprite?: Phaser.GameObjects.Image }[];
 }
 
 // 取得 DOM 元素輔助
@@ -111,6 +122,12 @@ class PuppetStageScene extends Phaser.Scene {
   private ultActive = false;
   private ultEndAt = 0;
   private ultHitNodes = new Set<number>();
+  private ultExplosion?: UltimateExplosionFx;
+
+  // 胸部惹怒彩蛋與環境燭光
+  private readonly rageMeter = createRageMeter();
+  private readonly jiggle = createJiggle(16, 0.16, 12);
+  private candles: { outer: Phaser.GameObjects.Image; core: Phaser.GameObjects.Image; flicker: CandleFlicker }[] = [];
 
   // 統計數據
   private stats = { snaps: 0, parries: 0, hits: 0, guards: 0, perfectGuards: 0 };
@@ -144,6 +161,13 @@ class PuppetStageScene extends Phaser.Scene {
   private castAnimUntil = 0;
   private castAnimStart = 0;
   private castKind?: 'lantern' | 'stitch';
+
+  // 二階「百絲縛魂」子彈時間絲繭與 30% 血終極詛咒（拖入紙紮絲獄）
+  private silkCocoons: { x: number; y: number; hp: number }[] = [];
+  private silkBindEndReal = 0;
+  private curseUsed = false;
+  private curseUntil = 0;
+  private curseHits = 0;
 
   private pointerX = W / 2;
   private pointerY = H * 0.42;
@@ -190,13 +214,17 @@ class PuppetStageScene extends Phaser.Scene {
 
   preload() {
     this.load.image('puppet-bg', 'assets/puppet/puppet-stage-bg-v2.webp');
+    this.load.image('maiden-p1', 'assets/puppet/paper-maiden-qipao-p1.webp');
+    this.load.image('maiden-p2', 'assets/puppet/paper-maiden-p2-full.webp');
     for (const phase of [1, 2]) {
-      this.load.image('maiden-p' + phase, 'assets/puppet/paper-maiden-qipao-p' + phase + '.webp');
       for (const kind of ['lantern', 'stitch']) {
         this.load.image('maiden-p' + phase + '-' + kind, 'assets/puppet/paper-maiden-p' + phase + '-' + kind + '-v3.webp');
       }
     }
-    this.load.image('puppet-lantern', 'art/soul-lantern-white.webp');
+    this.load.image('puppet-lantern-cyan', 'assets/puppet/lantern-cyan-parry.webp');
+    this.load.image('puppet-lantern-violet', 'assets/puppet/lantern-violet.webp');
+    this.load.image('puppet-butterfly', 'assets/puppet/gold-paper-butterfly.webp');
+    this.load.image('puppet-spiderweb', 'assets/puppet/spiderweb-purple-gold.webp');
     this.load.image('puppet-sword', 'art/peachwood-sword.webp');
     this.load.image('puppet-throw-hand', 'art/talisman-left-hand.webp');
   }
@@ -205,9 +233,15 @@ class PuppetStageScene extends Phaser.Scene {
     this.input.mouse?.disableContextMenu();
     this.bindDom();
 
-    // 舞台背景與柔暗濾鏡
+    // 舞台背景與柔暗濾鏡 + 復用 candleLight.ts 環境燭光
     this.add.image(W / 2, H / 2, 'puppet-bg').setDisplaySize(W, H).setDepth(0);
     this.add.rectangle(W / 2, H / 2, W, H, 0x120b27, 0.32).setDepth(0.2);
+    const glow = ensureGlowTexture(this.textures);
+    this.candles = lanternSpots.map((spot, i) => ({
+      outer: this.add.image(spot.x, spot.y, glow).setBlendMode(Phaser.BlendModes.ADD).setDepth(0.35),
+      core: this.add.image(spot.x, spot.y, glow).setBlendMode(Phaser.BlendModes.ADD).setDepth(0.36),
+      flicker: createCandleFlicker(1009 + i * 7919),
+    }));
 
     this.fxBack = this.add.graphics().setDepth(1);
     this.rig = new PuppetLiveRig(this, 'maiden-p1', W / 2, 395, 0.72);
@@ -446,10 +480,19 @@ class PuppetStageScene extends Phaser.Scene {
     this.paperImpacts = [];
     this.ultActive = false;
     this.ultHitNodes.clear();
+    this.ultExplosion = undefined;
+    this.rageMeter.reset();
     this.feedback.reset();
     this.inputState.reset();
     this.castAnimStart = this.castAnimUntil = this.hitStopUntil = 0;
     this.castKind = undefined;
+    this.silkCocoons = [];
+    this.silkBindEndReal = 0;
+    this.curseUsed = false;
+    this.curseUntil = 0;
+    this.curseHits = 0;
+    const oldNext = document.getElementById('next-chapter');
+    if (oldNext) oldNext.hidden = true;
     this.attackCueUntil = 0;
     this.swordRise = this.throwRise = 0;
     this.lastThrowAt = this.lastShotAt = -1000;
@@ -495,11 +538,22 @@ class PuppetStageScene extends Phaser.Scene {
       + `受擊 ${this.stats.hits} 次　｜　格擋 ${this.stats.guards} 次（精準 ${this.stats.perfectGuards} 次）`;
     this.dom.action.innerHTML = '再戰紙紮花娘 <span aria-hidden="true">↗</span>';
     this.dom.challenge.hidden = false;
+    let next = document.getElementById('next-chapter') as HTMLAnchorElement | null;
+    if (!next && win) {
+      next = document.createElement('a');
+      next.id = 'next-chapter';
+      next.href = 'yuki.html';
+      next.textContent = '前往第三章：寒夜雪女 ↗';
+      this.dom.panel.querySelector('.panel-copy')?.appendChild(next);
+    }
+    if (next) next.hidden = !win;
   }
 
   private clearProjectiles() {
     this.projectiles.forEach((projectile) => projectile.sprite?.destroy());
     this.projectiles = [];
+    this.stitchNets.forEach((net) => net.webs.forEach((w) => w.sprite?.destroy()));
+    this.stitchNets = [];
   }
 
   private syncHud() {
@@ -550,6 +604,7 @@ class PuppetStageScene extends Phaser.Scene {
     this.cameras.main.flash(360, 250, 220, 120);
     this.cameras.main.shake(300, 0.015);
     this.audio.playParryClang();
+    this.ultExplosion = { born: this.lastClock, duration: 950, fullPower: full };
 
     // 五行大陣直接震斷一階剩餘 1 條紫絲（或全部）並重創花娘
     if (full && this.boss.phase === 1) {
@@ -594,10 +649,21 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private resolveAim(x: number, y: number): { target: AimTarget; threadId?: PuppetThread['id'] } {
+    for (const c of this.silkCocoons) {
+      if (c.hp > 0 && Math.hypot(x - c.x, y - c.y) <= 46) return { target: 'ribbon' };
+    }
     for (const l of this.projectiles) {
       const point = projectilePoint(l, this.lastClock);
       if (l.kind !== 'cyanParry' && point && Math.hypot(x - point.x, y - point.y) <= point.hitRadius) {
         return { target: 'lantern' };
+      }
+    }
+
+    for (const net of this.stitchNets) {
+      for (const web of net.webs) {
+        if (web.hp > 0 && Math.hypot(x - web.x, y - web.y) <= 58) {
+          return { target: 'ribbon' };
+        }
       }
     }
     if (this.boss.phase === 1) {
@@ -659,13 +725,23 @@ class PuppetStageScene extends Phaser.Scene {
 
     const realMs = performance.now();
     const inHitStop = realMs < this.hitStopUntil;
-    const scale = this.ultActive ? ULTIMATE_REGISTRY.five_elements_star.bulletTimeScale : 1;
+    const inSilkBind = this.silkCocoons.length > 0 && realMs < this.silkBindEndReal;
+    const scale = this.ultActive ? ULTIMATE_REGISTRY.five_elements_star.bulletTimeScale
+      : inSilkBind ? silkBindTiming.slowFactor : 1;
     const dt = inHitStop ? 0 : Math.min(50, delta) * scale;
     const now = this.lastClock += dt;
     this.attackCue.setVisible(now < this.attackCueUntil);
 
     if (this.ultActive && realMs >= this.ultEndAt) {
       this.finishUltimate(false);
+    }
+    if (this.silkCocoons.length > 0 && realMs >= this.silkBindEndReal) {
+      this.finishSilkBind(now);
+    }
+    if (this.curseUntil > 0 && now >= this.curseUntil) {
+      this.curseUntil = 0;
+      this.enterSilkPrison();
+      return;
     }
 
     this.inputState.sync(true, now, realMs);
@@ -687,6 +763,12 @@ class PuppetStageScene extends Phaser.Scene {
 
     const castProgress = this.castProgress();
     const tint = now < this.bossFlashUntil ? 0xdbcaff : undefined;
+    const jiggleOffset = fanService ? this.jiggle.step(dt) : { x: 0, y: 0 };
+    for (const c of this.candles) {
+      const k = c.flicker.step(dt);
+      c.outer.setScale(0.78 * (0.9 + k * 0.2)).setAlpha(0.28 * k).setTint(0x9b6bff);
+      c.core.setScale(0.26 * (0.9 + k * 0.15)).setAlpha(0.55 * k).setTint(0xfde68a);
+    }
     this.rig.setTint(tint);
     this.rig.update({
       now,
@@ -695,6 +777,8 @@ class PuppetStageScene extends Phaser.Scene {
       tiltRad: this.bossDrawTilt,
       castIntensity: castProgress,
       staggered,
+      phase: this.boss.phase,
+      jiggle: jiggleOffset,
     });
     this.drawAttackPose(castProgress, tint);
     const ease = Math.min(1, dt / 75);
@@ -726,7 +810,7 @@ class PuppetStageScene extends Phaser.Scene {
     }
     if (this.stageState !== 'battle') return;
 
-    if (!inHitStop && !this.ultActive && !staggered && now >= this.nextAttackAt && this.reflects.length === 0) {
+    if (!inHitStop && !this.ultActive && !staggered && this.curseUntil === 0 && this.silkCocoons.length === 0 && now >= this.nextAttackAt && this.reflects.length === 0) {
       this.startAttack(now);
     }
 
@@ -757,11 +841,26 @@ class PuppetStageScene extends Phaser.Scene {
       drawSoulSeal(this.fxFront, this.corePoint(), now, until, puppetTuning.staggerMs, this.coreHitAt);
     }
 
-    // 繪製五行大招五芒星節點
+    // 繪製五行大招五芒星節點與「百絲縛魂」紫金絲繭
     if (this.ultActive) this.drawUltimateNodes(now);
+    if (this.silkCocoons.length > 0) {
+      const leftSec = Math.max(0, (this.silkBindEndReal - realMs) / 1000);
+      for (const c of this.silkCocoons) {
+        if (c.hp <= 0) continue;
+        const pulse = 32 + Math.sin(realMs * 0.014) * 4;
+        this.fxFront.fillStyle(0x4c1d95, 0.72).fillCircle(c.x, c.y, pulse);
+        this.fxFront.lineStyle(3, 0xfacc15, 0.95).strokeCircle(c.x, c.y, pulse + 5);
+        this.fxFront.lineStyle(2, 0xc084fc, 0.8).lineBetween(this.bossCenterX, this.bossCenterY - 40, c.x, c.y);
+      }
+      this.showAttackCue(`百絲縛魂 · 剩餘 ${leftSec.toFixed(1)} 秒，點破紫金絲繭！`, now, 120);
+    }
 
     drawFlyingTalismans(this.fxFront, this.talismans, now);
     drawElementalBursts(this.fxFront, this.bursts, now);
+    if (this.ultExplosion) {
+      drawUltimateExplosion(this.fxFront, this.ultExplosion, now);
+      if (now - this.ultExplosion.born > this.ultExplosion.duration) this.ultExplosion = undefined;
+    }
     this.drawPaperImpacts(now);
     for (const c of this.guardContacts) drawGuardContact(this.fxFront, c, now);
     this.guardContacts = this.guardContacts.filter((c) => now - c.at < 980);
@@ -877,8 +976,57 @@ class PuppetStageScene extends Phaser.Scene {
       }
     }
 
+    for (const c of this.silkCocoons) {
+      if (c.hp <= 0 || Math.hypot(x - c.x, y - c.y) > 48) continue;
+      c.hp -= element === 'fire' ? 2 : 1;
+      this.bursts.push({ x: c.x, y: c.y, born: now, duration: 320, element });
+      if (c.hp <= 0) {
+        this.audio.playThreadSnap();
+        this.paperImpact(c.x, c.y, 'snap', now);
+        this.spirit = Math.min(this.maxSpirit, this.spirit + 10);
+        if (this.silkCocoons.every((node) => node.hp <= 0)) this.finishSilkBind(now);
+      } else {
+        this.sfx.play('bossHit');
+      }
+      return;
+    }
+
+    for (const net of this.stitchNets) {
+      for (const web of net.webs) {
+        if (web.hp <= 0 || Math.hypot(x - web.x, y - web.y) > 58) continue;
+        const res = applySpiderwebShot(web.hp, element);
+        web.hp = res.nextHp;
+        this.bursts.push({ x: web.x, y: web.y, born: now, duration: 320, element });
+        this.feedback.number(web.x, web.y, res.damage, 'boss', now);
+        if (res.broken) {
+          web.sprite?.destroy();
+          web.sprite = undefined;
+          this.audio.playThreadSnap();
+          this.paperImpact(web.x, web.y, 'snap', now);
+          this.spirit = Math.min(this.maxSpirit, this.spirit + 8);
+          this.dom.stance.textContent = '燒毀蜘蛛網絲結！';
+        } else {
+          this.sfx.play('bossHit');
+        }
+        return;
+      }
+    }
+
     const aim = this.resolveAim(x, y);
     if (aim.target === 'none') return;
+
+    // 胸部彈簧晃動與惹怒百鬼夜行（對標鬼新娘 EN-01）
+    if (fanService) {
+      const u = 0.5 + (x - this.bossCenterX) / combatArt.boss.width;
+      const v = 0.5 + (y - this.bossCenterY) / combatArt.boss.height;
+      const coreExposed = this.boss.phase === 2 || now < this.boss.staggerUntil;
+      if (inPuppetChest(u, v, this.boss.phase)) {
+        this.jiggle.impulse((x < this.bossCenterX ? 1 : -1) * 42, -55);
+        if (this.rageMeter.hit(now, this.boss.phase, coreExposed) === 'trigger') {
+          this.triggerPaperParade(now);
+        }
+      }
+    }
 
     const zone = aim.target === 'ribbon' ? 'thread' : aim.target === 'core' ? 'core' : 'body';
     const outcome = applyPuppetShot(this.boss, zone, element, now, aim.threadId);
@@ -897,6 +1045,15 @@ class PuppetStageScene extends Phaser.Scene {
     if (outcome.damageDealt > 0) {
       this.bossFlashUntil = now + 75;
       if (zone === 'core') {
+        if (now < this.curseUntil) {
+          this.curseHits += element === 'fire' ? 2 : 1;
+          if (this.curseHits >= puppetCurseTuning.breakHits) {
+            this.curseUntil = 0;
+            this.boss.staggerUntil = now + 2600;
+            this.sfx.play('interrupt');
+            this.dom.stance.textContent = '終極縛魂咒打斷！花娘暫時無法拖你入絲獄！';
+          }
+        }
         this.paperImpact(x, y, 'core', now);
         this.coreHitAt = now;
         this.sfx.play('coreHit');
@@ -929,20 +1086,52 @@ class PuppetStageScene extends Phaser.Scene {
 
   private startAttack(now: number) {
     const phase = this.boss.phase;
+    // 二階血量低於 30% 時插隊施放終極縛魂咒（沒打斷則拖入像素「紙紮絲獄」）
+    if (phase === 2 && !this.curseUsed && this.boss.hp <= this.boss.maxHp * puppetCurseTuning.hpRatio) {
+      this.curseUsed = true;
+      this.curseHits = 0;
+      this.curseUntil = now + puppetCurseTuning.chargeMs;
+      this.castKind = 'stitch';
+      this.castAnimStart = now;
+      this.castAnimUntil = this.curseUntil;
+      this.nextAttackAt = this.curseUntil + puppetAttackTiming.recoveryMs[2];
+      this.showAttackCue('終極縛魂咒 · 連射魂印 6 次打斷，否則墮入紙紮絲獄！', now, puppetCurseTuning.chargeMs);
+      return;
+    }
+
     const index = this.attackIndex++;
     const attack = puppetAttackAt(phase, index);
     const timing = puppetAttackTiming;
     const recovery = timing.recoveryMs[phase];
     const side = index % 2 === 0 ? -1 : 1;
 
+    if (attack === 'silkBind') {
+      this.castKind = 'stitch';
+      this.castAnimStart = now;
+      this.castAnimUntil = now + 900;
+      this.silkCocoons = silkBindLayout.map((pt) => ({ x: pt.x, y: pt.y, hp: 2 }));
+      this.silkBindEndReal = performance.now() + silkBindTiming.counterRealMs;
+      this.nextAttackAt = now + 1100 + recovery;
+      this.dom.stance.textContent = '【百絲縛魂】子彈時間內點破 3 顆紫金絲繭！';
+      return;
+    }
+
     if (attack === 'stitch') {
       const windupMs = timing.stitchWindupMs[phase];
       this.castKind = 'stitch';
       this.castAnimStart = now;
       this.castAnimUntil = now + windupMs + timing.stitchRecoveryMs;
-      this.stitchNets.push({ born: now, windupMs });
+      // 左右兩張紫黑金蜘蛛網於中上路張開（不再全部擠在下方）
+      this.stitchNets.push({
+        born: now,
+        windupMs,
+        webs: [
+          { side: -1, x: 265, y: H * 0.43, hp: spiderwebTuning.coreMaxHp },
+          { side: 1, x: W - 265, y: H * 0.43, hp: spiderwebTuning.coreMaxHp },
+        ],
+      });
       this.nextAttackAt = this.castAnimUntil + recovery;
-      this.showAttackCue('縫線封陣 · 橫劍格擋', now, windupMs);
+      this.showAttackCue('紫黑金蜘蛛網 · 射破金核或橫劍格擋', now, windupMs);
       return;
     }
     if (attack === 'butterfly') {
@@ -984,16 +1173,36 @@ class PuppetStageScene extends Phaser.Scene {
     }
   }
 
+  /** 胸部惹怒觸發「紙坊百鬼夜行」：怒喝閃光並於上中下三路放出紫燈夜行隊列。 */
+  private triggerPaperParade(now: number) {
+    this.cameras.main.flash(220, 140, 60, 210);
+    this.cameras.main.shake(180, 0.01);
+    this.bossRecoilAt = now;
+    this.showAttackCue('紙坊百鬼夜行 · 快擊落紫燈！', now, 1800);
+    this.dom.stance.textContent = '無禮道士！花娘發怒召喚「紙坊百鬼夜行」！';
+    for (let i = 0; i < 3; i++) {
+      const side: -1 | 1 = i % 2 === 0 ? -1 : 1;
+      const p = this.spawnProjectile('red', now + i * 260, side);
+      p.toY = H * (0.28 + i * 0.14);
+    }
+  }
+
   private spawnProjectile(kind: LanternProjectile['kind'], now: number, side: -1 | 1) {
     const origin = kind === 'butterfly' ? this.posePoint(side * 75, -35)
       : this.boss.phase === 1 ? this.posePoint(83, 112)
         : this.posePoint(side * 82, side === -1 ? 102 : 60);
+    // 拉開上・中・下三路空間，不再全部壓在 H - 70 底邊（對齊 S02_02 空間鐵律）
+    const targetY = kind === 'butterfly'
+      ? H * 0.30 + side * 35
+      : kind === 'cyanParry'
+        ? H * 0.48
+        : H * (0.34 + (this.attackIndex % 2) * 0.16);
     const projectile: LanternProjectile = {
       kind,
       fromX: origin.x,
       fromY: origin.y,
-      toX: W / 2 + side * (kind === 'butterfly' ? 160 : 120),
-      toY: H - 70,
+      toX: kind === 'butterfly' ? W / 2 - side * 360 : W / 2 + side * 210,
+      toY: targetY,
       born: now,
       duration: kind === 'cyanParry' ? puppetAttackTiming.cyanFlightMs
         : kind === 'butterfly' ? 2300 : puppetAttackTiming.violetFlightMs,
@@ -1015,17 +1224,17 @@ class PuppetStageScene extends Phaser.Scene {
       const r = (l.kind === 'butterfly' ? 12 : 16) + Math.min(1, p) * 24;
 
       if (l.kind === 'butterfly') {
-        // 畫出雙翅金紙蝶（射爆回血）
-        const wing = 8 + Math.abs(Math.sin(now * 0.02)) * 12;
-        this.fxFront.fillStyle(0xfde047, 0.85).fillTriangle(lx, ly, lx - wing, ly - 10, lx - wing * 0.6, ly + 10);
-        this.fxFront.fillStyle(0xfbbf24, 0.85).fillTriangle(lx, ly, lx + wing, ly - 10, lx + wing * 0.6, ly + 10);
+        // 使用去背精緻金紙蝶貼圖並帶微拍翅寬度縮放（取代舊版黃色三角形）
+        l.sprite ??= this.add.image(lx, ly, 'puppet-butterfly').setDepth(2.7);
+        const wingScale = 0.55 + Math.abs(Math.cos(now * 0.015 + l.phaseSeed)) * 0.45;
+        const size = r * 2.5;
+        l.sprite.setPosition(lx, ly).setDisplaySize(size * wingScale, size).setRotation(Math.sin(now * 0.01 + l.phaseSeed) * 0.18);
       } else {
         const parry = l.kind === 'cyanParry';
         const color = parry ? 0x82f5da : 0xbf8af6;
-        l.sprite ??= this.add.image(lx, ly, 'puppet-lantern').setDepth(2.7);
+        l.sprite ??= this.add.image(lx, ly, parry ? 'puppet-lantern-cyan' : 'puppet-lantern-violet').setDepth(2.7);
         const height = r * 2.65;
-        l.sprite.setPosition(lx, ly).setDisplaySize(height * 0.83, height).setRotation(Math.sin(now / 140 + l.phaseSeed) * 0.13);
-        if (this.game.renderer.type === Phaser.WEBGL) l.sprite.setTint(parry ? 0x9affdf : 0xb585ee);
+        l.sprite.setPosition(lx, ly).setDisplaySize(height, height).setRotation(Math.sin(now / 140 + l.phaseSeed) * 0.13);
         for (let i = 1; i <= 6; i++) {
           const trail = projectilePoint(l, now - i * 47);
           if (trail) this.fxFront.fillStyle(color, (7 - i) * 0.045).fillCircle(trail.x, trail.y, r * (0.95 - i * 0.08));
@@ -1102,64 +1311,110 @@ class PuppetStageScene extends Phaser.Scene {
     for (let i = this.stitchNets.length - 1; i >= 0; i--) {
       const net = this.stitchNets[i];
       const p = Math.min(1, (now - net.born) / net.windupMs);
-      const y = H - 150;
-      this.drawStitchNet(p, y);
+      const aliveWebs = net.webs.filter((w) => w.hp > 0);
+      if (aliveWebs.length === 0) {
+        this.stitchNets.splice(i, 1);
+        continue;
+      }
+      this.drawSpiderwebs(net, p);
       if (p >= 1) {
+        net.webs.forEach((w) => w.sprite?.destroy());
         this.stitchNets.splice(i, 1);
         const g = guardQuality(this.inputState.warding, realMs - this.inputState.guardPressedAt);
-        const hit = resolvePlayerHit(24, g, this.ward, this.playerHp, now, { perfectAsNormal: true });
+        const dmg = aliveWebs.length * 12;
+        const hit = resolvePlayerHit(dmg, g, this.ward, this.playerHp, now, { perfectAsNormal: true });
         this.playerHp -= hit.taken;
         if (hit.counted) {
           this.stats.hits++;
           this.cameras.main.shake(170, 0.009);
-          this.feedback.number(W / 2, y - 10, hit.taken, 'player', now);
+          this.feedback.number(W / 2, H * 0.44, hit.taken, 'player', now);
           if (this.playerHp <= 0) { this.showEnd(false); return; }
         } else {
           this.stats.guards++;
           this.sfx.play('blocked');
-          this.guardContacts.push({ at: now, x: W / 2, y, source: 'ribbon', perfect: false });
-          this.paperImpact(W / 2, y, 'snap', now);
-          this.feedback.number(W / 2, y - 10, hit.absorbed, 'ward', now);
+          this.guardContacts.push({ at: now, x: W / 2, y: H * 0.44, source: 'ribbon', perfect: false });
+          this.paperImpact(W / 2, H * 0.44, 'snap', now);
+          this.feedback.number(W / 2, H * 0.44, hit.absorbed, 'ward', now);
         }
       }
     }
   }
 
-  private drawStitchNet(progress: number, y: number) {
+  /** 左右拋出「紫黑金放射狀蜘蛛網」，中央帶可射破的金色絲結核心（取代舊版下方直紅線）。 */
+  private drawSpiderwebs(net: StitchNet, progress: number) {
     const fx = this.fxFront;
+    const grow = Math.min(1, progress / 0.78);
     const tension = Math.max(0, (progress - 0.72) / 0.28);
-    const top = y - 160 + tension * 86;
-    const bottom = H - 34 - tension * 45;
-    const pitch = 82;
-    const skew = 110;
-    const reach = W / 2 * Math.min(1, progress / 0.72);
-    fx.fillStyle(0x170a19, 0.20 * progress).fillRect(0, top, W, bottom - top);
 
-    for (const side of [-1, 1]) {
-      const edge = side === 1 ? 0 : W;
-      const phaseTwo = this.boss.phase === 2;
-      const hand = this.posePoint(-side * (phaseTwo ? 148 : 88), phaseTwo ? -107 : -18);
-      const loomX = Phaser.Math.Linear(hand.x, edge + side * reach, Math.min(1, progress * 3));
-      fx.lineStyle(2, 0xff8398, 0.55 + tension * 0.3)
-        .lineBetween(hand.x, hand.y, loomX, top + (bottom - top) * 0.42);
-      for (let offset = -skew; offset <= reach; offset += pitch) {
-        const woven = Math.min(1, Math.max(0, (reach - offset) / pitch));
-        if (woven === 0) continue;
-        const x = edge + side * offset;
-        const dx = skew * woven;
-        const lineY = top + (bottom - top) * woven;
-        fx.lineStyle(5, 0x300a1b, 0.75).lineBetween(x, top, x + side * dx, lineY);
-        fx.lineStyle(2 + tension, 0xf14b62, 0.45 + 0.5 * tension).lineBetween(x, top, x + side * dx, lineY);
-        fx.lineBetween(x, bottom, x + side * dx, bottom - (lineY - top));
-        if (woven === 1) {
-          const knotX = x + side * skew * 0.5;
-          const knotY = (top + bottom) / 2;
-          fx.lineStyle(2, 0xffa4a6, 0.58 + tension * 0.32)
-            .lineBetween(knotX - 6, knotY - 3, knotX + 5, knotY + 2)
-            .lineBetween(knotX - 5, knotY + 2, knotX + 6, knotY - 3);
-        }
-      }
+    for (const web of net.webs) {
+      if (web.hp <= 0) continue;
+      const hand = this.posePoint(web.side * 96, -24);
+      const cx = Phaser.Math.Linear(hand.x, web.x, Math.min(1, progress * 1.6));
+      const cy = Phaser.Math.Linear(hand.y, web.y, Math.min(1, progress * 1.6));
+      web.x = cx;
+      web.y = cy;
+
+      const radius = (68 + 145 * grow) * (1 - tension * 0.08);
+
+      // 牽引主絲線（由花娘手腕連到蜘蛛網中心）
+      fx.lineStyle(2.5, 0x9b6bff, 0.65).lineBetween(hand.x, hand.y, cx, cy);
+
+      // 顯示精緻「紫黑金蜘蛛網」去背貼圖，隨張網進度放大與微旋
+      web.sprite ??= this.add.image(cx, cy, 'puppet-spiderweb').setDepth(2.6);
+      web.sprite.setPosition(cx, cy).setDisplaySize(radius * 2.15, radius * 2.15)
+        .setRotation(web.side * 0.15 + Math.sin(progress * Math.PI) * 0.08 * web.side)
+        .setAlpha(0.75 + 0.25 * grow);
+
+      // 中央可射破的金色絲結核心提示圈
+      const hpRatio = web.hp / spiderwebTuning.coreMaxHp;
+      fx.lineStyle(3, 0xfef08a, 0.45 + hpRatio * 0.5).strokeCircle(cx, cy, 28);
     }
+  }
+
+  private finishSilkBind(now: number) {
+    const remaining = this.silkCocoons.filter((c) => c.hp > 0).length;
+    this.silkCocoons = [];
+    this.silkBindEndReal = 0;
+    if (remaining === 0) {
+      this.boss.staggerUntil = now + 2400;
+      this.bossRecoilAt = now;
+      this.sfx.play('interrupt');
+      this.dom.stance.textContent = '百絲縛魂全破！花娘陷入短暫硬直！';
+    } else {
+      const dmg = remaining * silkBindTiming.missDamage;
+      this.playerHp = Math.max(0, this.playerHp - dmg);
+      this.stats.hits++;
+      this.cameras.main.shake(180, 0.011);
+      this.feedback.number(W / 2, H * 0.48, dmg, 'player', now);
+      if (this.playerHp <= 0) this.showEnd(false);
+    }
+  }
+
+  private enterSilkPrison() {
+    this.inputState.reset();
+    this.setFightVisible(false);
+    this.dom.panel.hidden = true;
+    this.sfx.play('phaseTurn');
+    const entry: SurvivorEntry = {
+      hp: this.playerHp,
+      maxHp: this.maxPlayerHp,
+      theme: 'puppet',
+      onExit: (res) => this.leaveSilkPrison(res),
+    };
+    this.scene.launch('survivor', entry);
+    this.scene.pause();
+  }
+
+  private leaveSilkPrison(result: { win: boolean; hp: number }) {
+    this.scene.resume();
+    this.playerHp = Math.max(0, Math.min(this.maxPlayerHp, result.hp));
+    if (!result.win) {
+      this.showEnd(false);
+      return;
+    }
+    this.setFightVisible(true);
+    this.dom.stance.textContent = '竟能剪斷紙紮絲獄重返！乘勝追擊！';
+    this.syncHud();
   }
 }
 
@@ -1170,6 +1425,6 @@ const game = new Phaser.Game({
   height: H,
   transparent: true,
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  scene: [PuppetStageScene],
+  scene: [PuppetStageScene, SurvivorScene],
 });
 setupLayout(game);

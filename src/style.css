@@ -56,6 +56,12 @@
     linear-gradient(0deg, #0b0717ed, transparent 56%),
     url('/assets/puppet/paper-maiden-defeated-qipao.webp') center / cover no-repeat;
 }
+#panel.win-panel.yuki-victory {
+  background:
+    linear-gradient(90deg, #07111ec4, transparent 75%),
+    linear-gradient(0deg, #07111eed, transparent 56%),
+    url('/assets/yuki/yuki-defeated-front.webp') 72% center / contain no-repeat #07111e;
+}
 #win-view { margin: .65em 0 0 .45em; border: 1px solid #cabca380; background: #101817d9; color: #f3e3c3; padding: .64em .85em; font-size: clamp(12px, 1.4vw, 16px); }
 #next-chapter {
   display: inline-block;
@@ -142,6 +148,20 @@
     var(--chapter-art) 68% center / cover no-repeat #0d0916;
   padding: clamp(20px, 5vw, 70px);
 }
+#panel.puppet-title.yuki-title {
+  --chapter-art: url('/assets/yuki/yuki-p1-idle.webp');
+  background:
+    linear-gradient(90deg, #07111ef0 0%, #07111eb8 38%, transparent 72%),
+    var(--chapter-art) 76% center / contain no-repeat #07111e;
+}
+.yuki-title .chapter { color: #7dd3fc; }
+.yuki-title h1 { color: #f0f9ff; }
+.yuki-title #description { color: #dbeafe; }
+.yuki-title #action { color: #082f49; background: #bae6fd; border-color: #e0f2fe; }
+.yuki-title #action:hover { background: #e0f2fe; }
+.yuki-title #challenge { color: #e0f2fe; background: #0c2238e8; border-color: #38bdf8; }
+.yuki-title #challenge:hover { background: #163b5c; }
+.yuki-title #back-bride { color: #bae6fd; }
 .puppet-title .panel-copy { max-width: min(43%, 26rem); }
 .puppet-title .chapter { color: #ccb8e8; }
 .puppet-title h1 { color: #f5edf9; font-size: clamp(36px, 6.4vw, 96px); line-height: 1.08; }

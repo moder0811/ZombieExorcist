@@ -15,7 +15,8 @@ import { facingOf, jiangshiFrame, taoistFrame, type Facing } from './survivorAni
  * 從鬼新娘戰被拖進來時帶的資料（scene.launch 的第二個參數）。沒有這份資料就是 survivor.html 的獨立測試房。
  * hp／maxHp 用喜堂的氣血單位（新手 250、挑戰 150），出來時把剩下的氣血交回去。
  */
-export type SurvivorEntry = { hp: number; maxHp: number; onExit: (result: { win: boolean; hp: number }) => void };
+export type SurvivorTheme = 'bride' | 'puppet';
+export type SurvivorEntry = { hp: number; maxHp: number; theme?: SurvivorTheme; onExit: (result: { win: boolean; hp: number }) => void };
 
 /** 嵌入模式下，勝負字幕停留多久才回喜堂。 */
 const exitDelayMs = 1600;
@@ -50,8 +51,9 @@ export class SurvivorScene extends Phaser.Scene {
   private runMs = 0;
   private hp = T.playerHp;
   private maxHp = T.playerHp;
-  /** 從喜堂進來時的資料；undefined 代表獨立測試房。 */
+  /** 從喜堂／紙紮坊進來時的資料；undefined 代表獨立測試房。 */
   private entry?: SurvivorEntry;
+  private theme: SurvivorTheme = 'bride';
   /** 嵌入模式：已經把結果交回喜堂了（避免重複呼叫）。 */
   private exited = false;
   private hurtAt = -10000;
@@ -84,6 +86,10 @@ export class SurvivorScene extends Phaser.Scene {
   /** Phaser 在 create() 之前呼叫；scene.launch 傳進來的資料在這裡收。獨立測試頁沒有資料，data 是空物件。 */
   init(data?: Partial<SurvivorEntry>) {
     this.entry = data && typeof data.onExit === 'function' ? data as SurvivorEntry : undefined;
+    const urlTheme = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('stage') === 'puppet'
+      ? 'puppet' : 'bride';
+    this.theme = data?.theme ?? urlTheme;
+    this.lineButton.label = this.theme === 'puppet' ? '切斷紫絲' : '斷開紅線';
     this.exited = false;
   }
 
@@ -388,31 +394,34 @@ export class SurvivorScene extends Phaser.Scene {
     this.drawHud(ui);
   }
 
-  /** 房間：後牆（上緣＋正面）、地磚、出口與紅線。 */
+  /** 房間：後牆（上緣＋正面）、地磚、出口與封印線結（支援鬼新娘喜堂／花娘紙紮絲獄雙主題）。 */
   private drawRoom(g: Phaser.GameObjects.Graphics) {
     const f = room.floor;
-    g.fillStyle(0x0c1213, 1).fillRect(0, 0, W, H);
-    g.fillStyle(0x2a2320, 1).fillRect(f.x - 30, 70, f.w + 60, 30);
-    g.fillStyle(0x3b302a, 1).fillRect(f.x - 30, 100, f.w + 60, f.y - 100);
-    g.fillStyle(0x1f2a28, 1).fillRect(f.x, f.y, f.w, f.h);
-    g.lineStyle(1, 0x2b3a37, 1);
+    const isPuppet = this.theme === 'puppet';
+    g.fillStyle(isPuppet ? 0x0b0714 : 0x0c1213, 1).fillRect(0, 0, W, H);
+    g.fillStyle(isPuppet ? 0x1e1330 : 0x2a2320, 1).fillRect(f.x - 30, 70, f.w + 60, 30);
+    g.fillStyle(isPuppet ? 0x291a40 : 0x3b302a, 1).fillRect(f.x - 30, 100, f.w + 60, f.y - 100);
+    g.fillStyle(isPuppet ? 0x160e26 : 0x1f2a28, 1).fillRect(f.x, f.y, f.w, f.h);
+    g.lineStyle(1, isPuppet ? 0x322152 : 0x2b3a37, 1);
     for (let x = f.x; x <= f.x + f.w; x += 53) g.lineBetween(x, f.y, x, f.y + f.h);
     for (let y = f.y; y <= f.y + f.h; y += 50) g.lineBetween(f.x, y, f.x + f.w, y);
-    g.lineStyle(4, 0x0a0f0f, 1).strokeRect(f.x, f.y, f.w, f.h);
-    // 出口：牆上一道門洞。還有結沒斷時門洞是暗紅，全斷了透出青光。
+    g.lineStyle(4, isPuppet ? 0x4c1d95 : 0x0a0f0f, 1).strokeRect(f.x, f.y, f.w, f.h);
+    // 出口：牆上一道門洞。還有結沒斷時門洞是暗色，全斷了透出青光。
     const ex = room.exit;
     const left = this.knots.filter((hp) => hp > 0).length;
     const open = left === 0;
-    g.fillStyle(open ? 0x7ee0c8 : 0x1a0c0c, open ? 0.85 : 1).fillRect(ex.x - ex.width / 2, 104, ex.width, f.y - 104);
+    g.fillStyle(open ? 0x7ee0c8 : (isPuppet ? 0x180a26 : 0x1a0c0c), open ? 0.85 : 1).fillRect(ex.x - ex.width / 2, 104, ex.width, f.y - 104);
     if (open) {
       g.fillStyle(0x7ee0c8, 0.18 + Math.sin(this.now / 160) * 0.08).fillEllipse(ex.x, f.y + 18, ex.width * 1.3, 50);
       return;
     }
-    // [舊代碼備查 2026-12-04] 門洞上畫 lineHp 條之字形紅線，剩幾段畫幾條，被打中整排抖動。
-    // 三結版：門洞上剩幾結就畫幾條之字線（封印還有幾道），每個結再牽一條垂下來的紅線到門口，玩家順著線找結。
+    const lineColor = isPuppet ? 0xa855f7 : 0xe23b3b;
+    const cordColor = isPuppet ? 0x9333ea : 0xc42a2a;
+    const outerKnot = isPuppet ? 0x4c1d95 : 0x7a1010;
+    const rimColor = isPuppet ? 0xfacc15 : 0xffb0a0;
     for (let i = 0; i < left; i++) {
       const y = 124 + i * 13;
-      g.lineStyle(3, 0xe23b3b, 1).beginPath().moveTo(ex.x - ex.width / 2, y);
+      g.lineStyle(3, lineColor, 1).beginPath().moveTo(ex.x - ex.width / 2, y);
       for (let s = 1; s <= 6; s++) g.lineTo(ex.x - ex.width / 2 + (ex.width * s) / 6, y + (s % 2 ? 7 : -3));
       g.strokePath();
     }
@@ -421,36 +430,35 @@ export class SurvivorScene extends Phaser.Scene {
       if (this.knots[i] <= 0) return;
       const shake = this.now - this.knotHitAt[i] < 160 ? Math.sin(this.now / 12) * 5 : 0;
       const ball = { x: k.x + shake, y: k.y - 18 };
-      // 鬆垂的紅線：二次貝茲曲線（起點門口、終點結、控制點在兩點中間再往下垂），用 16 段折線近似。
       const c = { x: (door.x + ball.x) / 2, y: Math.max(door.y, ball.y) + 60 };
-      g.lineStyle(2.5, 0xc42a2a, 0.9).beginPath().moveTo(door.x, door.y);
+      g.lineStyle(2.5, cordColor, 0.9).beginPath().moveTo(door.x, door.y);
       for (let s = 1; s <= 16; s++) {
         const t = s / 16;
         const u = 1 - t;
         g.lineTo(u * u * door.x + 2 * u * t * c.x + t * t * ball.x, u * u * door.y + 2 * u * t * c.y + t * t * ball.y);
       }
       g.strokePath();
-      // 結球：暗紅底＋亮紅結，下面一排小格是剩下的耐打度。
       g.fillStyle(0x000000, 0.35).fillEllipse(k.x, k.y + 2, 34, 12);
-      g.fillStyle(0x7a1010, 1).fillCircle(ball.x, ball.y, 17);
-      g.fillStyle(0xe23b3b, 1).fillCircle(ball.x, ball.y, 11);
-      g.lineStyle(2, 0xffb0a0, 0.9).strokeCircle(ball.x, ball.y, 17);
+      g.fillStyle(outerKnot, 1).fillCircle(ball.x, ball.y, 17);
+      g.fillStyle(lineColor, 1).fillCircle(ball.x, ball.y, 11);
+      g.lineStyle(2, rimColor, 0.9).strokeCircle(ball.x, ball.y, 17);
       for (let p = 0; p < T.knotHp; p++) {
-        g.fillStyle(p < this.knots[i] ? 0xff6b5b : 0x3a1414, 1).fillRect(ball.x - 19 + p * 10, ball.y - 32, 8, 5);
+        g.fillStyle(p < this.knots[i] ? (isPuppet ? 0xfacc15 : 0xff6b5b) : 0x3a1414, 1).fillRect(ball.x - 19 + p * 10, ball.y - 32, 8, 5);
       }
     });
-    g.fillStyle(0xe23b3b, 1).fillCircle(door.x, door.y, 6);
+    g.fillStyle(lineColor, 1).fillCircle(door.x, door.y, 6);
   }
 
-  /** 棺材：上面（亮）＋正面（暗），做出厚度。 */
+  /** 棺材／紙紮竹架（依關卡主題切換色調）。 */
   private drawCoffin(g: Phaser.GameObjects.Graphics, o: { x: number; y: number; w: number; h: number }, open: number) {
+    const isPuppet = this.theme === 'puppet';
     g.fillStyle(0x000000, 0.3).fillEllipse(o.x + o.w / 2, o.y + o.h + 4, o.w * 1.1, 18);
-    g.fillStyle(0x3a1d16, 1).fillRect(o.x, o.y + o.h - 22, o.w, 22);
-    g.fillStyle(0x15101b, 1).fillRect(o.x, o.y - 6, o.w, o.h - 16);
+    g.fillStyle(isPuppet ? 0x241338 : 0x3a1d16, 1).fillRect(o.x, o.y + o.h - 22, o.w, 22);
+    g.fillStyle(isPuppet ? 0x140b24 : 0x15101b, 1).fillRect(o.x, o.y - 6, o.w, o.h - 16);
     g.fillStyle(0x8f64c6, open * 0.48).fillRect(o.x + 8, o.y + 4, o.w - 16, o.h - 28);
     const lidY = o.y - 6 - Math.round(open * 28);
-    g.fillStyle(0x5a2d20, 1).fillRect(o.x, lidY, o.w, o.h - 16);
-    g.lineStyle(2, 0x8a5a2b, 1).strokeRect(o.x, lidY, o.w, o.h - 16);
+    g.fillStyle(isPuppet ? 0x3b1f5e : 0x5a2d20, 1).fillRect(o.x, lidY, o.w, o.h - 16);
+    g.lineStyle(2, isPuppet ? 0xd4af37 : 0x8a5a2b, 1).strokeRect(o.x, lidY, o.w, o.h - 16);
   }
 
   /** 道士色塊：青色衣襬、黑帽。受擊後無敵期間閃爍。 */
@@ -503,7 +511,12 @@ export class SurvivorScene extends Phaser.Scene {
       if (f.sheet === 'hop' && this.textures.exists('px-jiangshi-hop')) sprite.setTexture('px-jiangshi-hop', f.frame);
       else sprite.setTexture('px-jiangshi');
       sprite.setPosition(x, y).setDepth(rising?.depth ?? z.pos.y).setAlpha(rising?.opacity ?? 1).setScale(2).setFlipX(this.player.x < x);
-      if (flash) sprite.setTint(0xffe066); else sprite.clearTint();
+      if (flash) sprite.setTint(0xffe066);
+      else if (this.theme === 'puppet') sprite.setTint(0xd8b4fe);
+      else sprite.clearTint();
+      if (this.theme === 'puppet') {
+        this.top.lineStyle(1.5, 0xa855f7, 0.45).lineBetween(x - 10, y - 82, x - 10, y - 140).lineBetween(x + 10, y - 82, x + 10, y - 140);
+      }
       if (z.hp < T.zombieHp) this.top.fillStyle(0xffe08a, 1).fillRect(x - 15, y - 100, 30 * (z.hp / T.zombieHp), 4);
       return;
     }

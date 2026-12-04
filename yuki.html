@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#07111e">
+  <title>天師鬥殭屍 · 寒夜雪女（冰霜靈堂）</title>
+</head>
+<body>
+<main id="play" aria-label="寒夜雪女：冰霜靈堂">
+  <section id="stage">
+    <section id="game" aria-label="冰霜靈堂"></section>
+
+    <header id="boss-hud" class="fight combat-boss-hud" hidden>
+      <div class="boss-caption">
+        <strong>寒夜雪女</strong>
+        <span id="phase">一階 · 寒氣</span>
+      </div>
+      <progress id="boss" max="2800" value="2800" aria-label="寒夜雪女血量"></progress>
+    </header>
+
+    <footer id="hud" class="fight" hidden>
+      <div class="player">
+        <span>護身符</span>
+        <progress id="ward" value="40" max="40" aria-label="護身符能量"></progress>
+        <span>氣血</span>
+        <progress id="hp" value="250" max="250" aria-label="氣血"></progress>
+        <span>咒力 <em id="spirit-val">45</em></span>
+        <progress id="spirit" value="45" max="100" aria-label="咒力"></progress>
+      </div>
+      <div id="stance-wrap">
+        <div id="element-pill">鎮魂符 [1/2/3/Q]</div>
+        <div id="stance">橫劍彈反「冰魂靈燈」，切勿誤射「幽冥煞燈」！</div>
+      </div>
+      <div class="ammo"><span>鎮魂符</span><strong aria-label="無限">∞</strong></div>
+    </footer>
+
+    <div id="keys" class="fight" hidden>左鍵擲符 · 右鍵橫劍 · [1/2/3]或[Q]換符 · [E]五行五芒星陣 · Esc暫停</div>
+
+    <section id="panel" class="puppet-title yuki-title">
+      <div class="panel-copy">
+        <p class="chapter">第三章</p>
+        <h1 id="title">寒夜雪女</h1>
+        <p id="description">寒風沿著山驛灌入冰霜靈堂。用火符融化雪女的寒氣蓄力，橫劍彈反「冰魂靈燈」，小心別誤射「幽冥煞燈」。</p>
+        <div class="puppet-actions">
+          <button id="action" disabled>踏入冰霜靈堂</button>
+          <button id="challenge" type="button">挑戰模式 <small>氣血 150</small></button>
+        </div>
+        <a id="back-bride" href="puppet.html">返回第二章（紙紮花娘）</a>
+        <p class="controls">滑鼠瞄準　·　鍵盤操作　·　支援螢幕觸控鈕</p>
+      </div>
+    </section>
+
+    <button id="mute" type="button" aria-pressed="false">聲音開啟</button>
+    <button id="input-mode" type="button" aria-label="顯示螢幕按鈕" aria-pressed="true">隱藏按鈕</button>
+    <button id="fullscreen" type="button" hidden>全螢幕</button>
+  </section>
+
+  <section id="touch-controls" class="fight" aria-label="螢幕操作" hidden>
+    <div id="touch-aim"><strong aria-hidden="true">⊕</strong><span>瞄準</span></div>
+    <div class="touch-arc">
+      <button id="touch-fire" class="tbtn" type="button" aria-pressed="false" aria-label="擲符"><i class="ico" style="-webkit-mask-image:url(art/icons/fire.webp);mask-image:url(art/icons/fire.webp)"></i><small>擲符</small></button>
+      <button id="touch-guard" class="tbtn" type="button" aria-pressed="false" aria-label="格擋"><i class="ico" style="-webkit-mask-image:url(art/icons/guard.webp);mask-image:url(art/icons/guard.webp)"></i><small>格擋</small></button>
+      <button id="touch-element" class="tbtn" type="button" aria-label="換符"><i class="ico" style="-webkit-mask-image:url(art/icons/talisman-fire.webp);mask-image:url(art/icons/talisman-fire.webp)"></i><small>換符</small></button>
+      <button id="touch-ult" class="tbtn" type="button" disabled aria-label="五行陣"><i class="ico" style="-webkit-mask-image:url(art/icons/ult.webp);mask-image:url(art/icons/ult.webp)"></i><small>五行陣</small></button>
+    </div>
+    <button id="touch-pause" class="tbtn" type="button" aria-label="暫停"><i class="ico" style="-webkit-mask-image:url(art/icons/pause.webp);mask-image:url(art/icons/pause.webp)"></i></button>
+  </section>
+</main>
+<section id="rotate-hint" aria-label="請橫放手機" hidden><div class="rotate-card"><div class="rotate-phone" aria-hidden="true"></div><p class="rotate-title">請橫放手機遊玩</p><p class="rotate-note">橫向時遊戲會鋪滿畫面。</p><button id="rotate-dismiss" type="button">繼續直向遊玩</button></div></section>
+<script type="module" src="/src/yuki/yukiMain.ts"></script>
+</body>
+</html>

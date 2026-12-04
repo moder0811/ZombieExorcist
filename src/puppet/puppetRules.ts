@@ -55,25 +55,76 @@ export const puppetDifficultyModes: Record<DifficultyMode, { label: string; maxP
   challenge: { label: '挑戰模式', maxPlayerHp: 150 },
 };
 
-export type PuppetAttack = 'cyan' | 'violet' | 'duet' | 'stitch' | 'butterfly';
+export type PuppetAttack = 'cyan' | 'violet' | 'duet' | 'stitch' | 'butterfly' | 'silkBind';
 
 const puppetAttacks: Record<1 | 2, readonly PuppetAttack[]> = {
   1: ['cyan', 'stitch', 'violet', 'butterfly'],
-  2: ['duet', 'stitch', 'duet', 'butterfly', 'stitch'],
+  2: ['duet', 'stitch', 'silkBind', 'butterfly', 'stitch'],
 };
 
 export const puppetAttackTiming = {
   firstMs: 1150,
   phaseTurnMs: 980,
-  recoveryMs: { 1: 620, 2: 440 },
+  // [舊代碼備查 2026-12-04] recoveryMs: { 1: 620, 2: 440 },
+  // 調整原因：原間隔只有鬼新娘的三分之一，玩家來不及讀招與打斷紫絲；依 S02_02 拉寬至 1450 / 980 ms。
+  recoveryMs: { 1: 1450, 2: 980 },
   lanternWindupMs: 420,
   lanternCastMs: 940,
   cyanFlightMs: 2050,
   violetFlightMs: 1850,
   duetVioletDelayMs: 680,
-  stitchWindupMs: { 1: 1540, 2: 1360 },
+  stitchWindupMs: { 1: 1850, 2: 1620 },
   stitchRecoveryMs: 260,
+} as const;
+
+/** 紫黑金蜘蛛網核心耐久（火符 1.5 倍約 2 發可燒毀，一般符 3 發破網）。 */
+export const spiderwebTuning = {
+  coreMaxHp: 24,
+  baseHitDamage: 9,
+} as const;
+
+/** 計算擊中蜘蛛網金色絲結核心的傷害，回傳是否破網。 */
+export function applySpiderwebShot(currentHp: number, element: TalismanElement): { nextHp: number; broken: boolean; damage: number } {
+  const mult = element === 'fire' ? 1.5 : element === 'wind' ? 1.25 : 1.0;
+  const damage = Math.round(spiderwebTuning.baseHitDamage * mult);
+  const nextHp = Math.max(0, currentHp - damage);
+  return { nextHp, broken: nextHp === 0, damage };
+}
+
+/** 二階專屬拍點「百絲縛魂」子彈時間參數（對齊 S02_02）。 */
+export const silkBindTiming = {
+  windupMs: 550,
+  counterRealMs: 2200,
+  slowFactor: 0.3,
+  nodeCount: 3,
+  missDamage: 18,
+} as const;
+
+export const silkBindLayout = [
+  { x: 320, y: 240 },
+  { x: 640, y: 210 },
+  { x: 960, y: 240 },
+] as const;
+
+/** 二階 30% 血量終極縛魂咒：3 秒蓄力、射中魂印 6 下打斷，否則拖入「紙紮絲獄」。 */
+export const puppetCurseTuning = {
+  hpRatio: 0.3,
+  chargeMs: 3000,
+  breakHits: 6,
+} as const;
+
+/** 紙紮花娘胸部判定區（歸一化圖片座標 u, v），供惹怒彩蛋與彈簧晃動共用。 */
+export const puppetChestZones: Record<1 | 2, { center: { u: number; v: number }; ru: number; rv: number; sides: readonly [{ u: number; v: number }, { u: number; v: number }]; radius: number; fullness: number }> = {
+  1: { center: { u: 0.48, v: 0.36 }, ru: 0.14, rv: 0.08, sides: [{ u: 0.41, v: 0.37 }, { u: 0.55, v: 0.37 }], radius: 0.095, fullness: 0.04 },
+  // 二階胸部視覺更加飽滿突出（S02_01 鐵律）
+  2: { center: { u: 0.50, v: 0.32 }, ru: 0.16, rv: 0.095, sides: [{ u: 0.42, v: 0.33 }, { u: 0.58, v: 0.33 }], radius: 0.105, fullness: 0.24 },
 };
+
+/** 判斷圖片歸一化座標 (u, v) 是否命中花娘胸部區域。 */
+export function inPuppetChest(u: number, v: number, phase: 1 | 2): boolean {
+  const z = puppetChestZones[phase];
+  return ((u - z.center.u) / z.ru) ** 2 + ((v - z.center.v) / z.rv) ** 2 <= 1;
+}
 
 export function puppetAttackAt(phase: 1 | 2, index: number) {
   const moves = puppetAttacks[phase];

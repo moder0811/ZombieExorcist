@@ -6,6 +6,7 @@
 
 import Phaser from 'phaser';
 import { combatArt } from '../combatForeground';
+import { puppetChestZones } from './puppetRules';
 
 export interface RigState {
   now: number;
@@ -14,11 +15,13 @@ export interface RigState {
   tiltRad: number;
   castIntensity: number;
   staggered: boolean;
+  phase: 1 | 2;
+  jiggle?: { x: number; y: number };
 }
 
 const RIG_SIZES: Record<string, { w: number; h: number }> = {
   'maiden-p1': { w: 573, h: 768 },
-  'maiden-p2': { w: 515, h: 768 },
+  'maiden-p2': { w: 467, h: 768 },
 };
 
 export class PuppetLiveRig {
@@ -134,6 +137,20 @@ export class PuppetLiveRig {
       if (state.staggered && item.v < 0.3) {
         oy -= (0.3 - item.v) * 42;
       }
+
+      // 胸部飽滿度（二階更突出）與受擊彈簧晃動（比照 liveBrideRig.ts jiggleOffset）
+      const chest = puppetChestZones[state.phase];
+      const jx = state.jiggle?.x ?? 0;
+      const jy = state.jiggle?.y ?? 0;
+      chest.sides.forEach((c, side) => {
+        const du = item.u - c.u;
+        const dv = item.v - c.v;
+        const d2 = (du * du + dv * dv) / (chest.radius * chest.radius);
+        if (d2 >= 1) return;
+        const w = (1 - d2) ** 2 * (side === 0 ? 1 : 0.88);
+        ox += (jx + du * this.texW * chest.fullness) * w;
+        oy -= (jy + dv * this.texH * chest.fullness) * w;
+      });
 
       // 飄帶與裙襬擺動
       ox += skirtFactor * sway * 12 + skirtFactor * Math.sin(t * 3.1 + item.u * 4) * 5;
