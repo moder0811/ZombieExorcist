@@ -38,6 +38,7 @@ export class SurvivorScene extends Phaser.Scene {
   private playerSprite?: Phaser.GameObjects.Image;
   private zombieSprites = new Map<number, Phaser.GameObjects.Image>();
   private useSprites = false;
+  private coffinSeals: Phaser.GameObjects.Text[][] = [];
   private texts: Record<'hp' | 'line' | 'mode' | 'hint' | 'button' | 'result' | 'help' | 'float', Phaser.GameObjects.Text> =
     {} as never;
   private keys!: Record<'up' | 'down' | 'left' | 'right' | 'w' | 'a' | 's' | 'd', Phaser.Input.Keyboard.Key>;
@@ -107,6 +108,12 @@ export class SurvivorScene extends Phaser.Scene {
     this.ui = this.add.graphics().setDepth(10000);
     // 角色與棺材依腳底 y 設 depth（下面的蓋住上面的）。棺材各自一個 Graphics，才能插在角色之間排序。
     this.coffinGraphics = room.obstacles.map((o) => this.add.graphics().setDepth(o.y + o.h));
+    this.coffinSeals = this.theme === 'bride' ? room.obstacles.map((o) =>
+      ['福', '壽'].map((glyph) => this.add.text(0, 0, glyph, {
+        fontFamily: 'PMingLiU, "Microsoft JhengHei", serif',
+        fontSize: '21px', fontStyle: 'bold', color: '#f6d47c', stroke: '#2d0c0d', strokeThickness: 2,
+        resolution: 2,
+      }).setOrigin(0.5).setDepth(o.y + o.h + 0.1))) : [];
     this.useSprites = this.textures.exists('px-taoist') && this.textures.exists('px-jiangshi');
     if (this.useSprites) {
       // 鄰近取樣：放大時不做模糊內插，像素維持方塊（只對這兩張圖設定，不影響文字）。
@@ -375,7 +382,8 @@ export class SurvivorScene extends Phaser.Scene {
     room.obstacles.forEach((coffin, i) => {
       const entry = this.awakenings.find((item) => item.coffin === i && this.now >= item.opensAt);
       const progress = entry ? (this.now - entry.opensAt) / T.coffinRiseMs : 0;
-      this.drawCoffin(this.coffinGraphics[i].clear(), coffin, Math.sin(Math.PI * progress) ** 0.65);
+      const open = Math.sin(Math.PI * Phaser.Math.Clamp(progress, 0, 1)) ** 0.65;
+      this.drawCoffin(this.coffinGraphics[i].clear(), coffin, open, this.coffinSeals[i]);
       if (!entry || progress < 0.18) return;
       const rise = (progress - 0.18) / 0.82;
       const y = Phaser.Math.Linear(coffin.y + coffin.h * 0.55, entry.zombie.pos.y, rise) - Math.sin(Math.PI * rise) * 29;
@@ -468,15 +476,45 @@ export class SurvivorScene extends Phaser.Scene {
   }
 
   /** 棺材／紙紮竹架（依關卡主題切換色調）。 */
-  private drawCoffin(g: Phaser.GameObjects.Graphics, o: { x: number; y: number; w: number; h: number }, open: number) {
-    const isPuppet = this.theme === 'puppet';
+  private drawCoffin(g: Phaser.GameObjects.Graphics, o: { x: number; y: number; w: number; h: number }, open: number,
+    seals?: Phaser.GameObjects.Text[]) {
     g.fillStyle(0x000000, 0.3).fillEllipse(o.x + o.w / 2, o.y + o.h + 4, o.w * 1.1, 18);
-    g.fillStyle(isPuppet ? 0x241338 : 0x3a1d16, 1).fillRect(o.x, o.y + o.h - 22, o.w, 22);
-    g.fillStyle(isPuppet ? 0x140b24 : 0x15101b, 1).fillRect(o.x, o.y - 6, o.w, o.h - 16);
-    g.fillStyle(0x8f64c6, open * 0.48).fillRect(o.x + 8, o.y + 4, o.w - 16, o.h - 28);
     const lidY = o.y - 6 - Math.round(open * 28);
-    g.fillStyle(isPuppet ? 0x3b1f5e : 0x5a2d20, 1).fillRect(o.x, lidY, o.w, o.h - 16);
-    g.lineStyle(2, isPuppet ? 0xd4af37 : 0x8a5a2b, 1).strokeRect(o.x, lidY, o.w, o.h - 16);
+    if (!seals) {
+      g.fillStyle(0x241338, 1).fillRect(o.x, o.y + o.h - 22, o.w, 22);
+      g.fillStyle(0x140b24, 1).fillRect(o.x, o.y - 6, o.w, o.h - 16);
+      g.fillStyle(0x8f64c6, open * 0.48).fillRect(o.x + 8, o.y + 4, o.w - 16, o.h - 28);
+      g.fillStyle(0x3b1f5e, 1).fillRect(o.x, lidY, o.w, o.h - 16);
+      g.lineStyle(2, 0xd4af37, 1).strokeRect(o.x, lidY, o.w, o.h - 16);
+      return;
+    }
+
+    const { x, y, w, h } = o;
+    const silhouette = (top: number, inset = 0) => [
+      { x: x + 2 + inset, y: top + 8 + inset }, { x: x + 14, y: top + 2 + inset },
+      { x: x + w - 17, y: top + 7 + inset }, { x: x + w - 2 - inset, y: top + 12 + inset },
+      { x: x + w - 2 - inset, y: top + 32 - inset }, { x: x + w - 17, y: top + 36 - inset },
+      { x: x + 14, y: top + 39 - inset }, { x: x + 2 + inset, y: top + 33 - inset },
+    ];
+    g.fillStyle(0x311313, 1).fillRect(x + 2, y + 18, w - 4, h - 18);
+    g.fillStyle(0x140a11, 1).fillPoints(silhouette(y - 5), true);
+    g.fillStyle(0xd24a39, open * 0.6).fillEllipse(x + w / 2, y + 15, w * 0.72, 24);
+    g.fillStyle(0x4a1918, 1).fillRect(x + 6, y + h - 16, w - 12, 11);
+    g.fillStyle(0x9b5538, 1).fillRect(x + 7, y + h - 6, w - 14, 3);
+
+    const lid = silhouette(lidY);
+    g.fillStyle(0x4f1c1b, 1).fillPoints(lid, true);
+    g.fillStyle(0x753025, 1).fillPoints(silhouette(lidY, 4), true);
+    g.lineStyle(2, 0xc08048, 0.9).strokePoints(lid, true);
+    g.fillStyle(0xa75539, 0.65).fillRect(x + 33, lidY + 16, w - 64, 3)
+      .fillRect(x + 34, lidY + 26, w - 67, 2);
+    seals.forEach((seal, i) => {
+      const cx = i === 0 ? x + 19 : x + w - 18;
+      const cy = lidY + 21;
+      g.fillStyle(0xb87539, 1).fillRect(cx - 12, cy - 12, 24, 24);
+      g.fillStyle(0x631716, 1).fillRect(cx - 10, cy - 10, 20, 20);
+      seal.setPosition(cx, cy);
+    });
   }
 
   /** 道士色塊：青色衣襬、黑帽。受擊後無敵期間閃爍。 */

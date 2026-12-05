@@ -56,6 +56,27 @@ nav a:hover, button:hover { border-color: #ffe4ae; background: #392431; }
 nav .primary { background: #e2bb7d; color: #201318; font-weight: bold; }
 nav .primary:hover { background: #f8d69e; }
 .primary span { float: right; }
+#title-visual span { float: right; opacity: .8; }
+.title-menu.is-neon {
+  background: #200c3d url('/art/title-neon-poster.webp') 62% center / cover no-repeat;
+}
+.title-menu.is-neon::after {
+  background: linear-gradient(90deg, #130721e3 0%, #1c0b3290 40%, transparent 72%);
+}
+.is-neon .title-character { display: none; }
+.is-neon .title-copy h1 {
+  color: #fff9eb;
+  font-family: "Microsoft JhengHei", "PingFang TC", sans-serif;
+  font-weight: 900;
+  letter-spacing: .015em;
+  paint-order: stroke fill;
+  -webkit-text-stroke: clamp(4px, .8vw, 12px) #160819;
+  text-shadow: 4px 7px #160819;
+}
+.is-neon .title-copy h1 span { color: #ff4da9; }
+.is-neon .title-copy .primary { background: #ffe26c; color: #201017; border-color: #fff0a5; }
+.is-neon .title-copy button { background: #230d34e8; border-color: #d27abe; }
+.is-neon .title-copy button:hover { background: #4c145b; }
 :focus-visible { outline: 2px solid #ffda9f; outline-offset: 3px; }
 dialog {
   width: min(88vw, 30rem);
@@ -75,4 +96,8 @@ dialog form { margin-top: 1rem; }
   .title-menu { align-items: end; padding-bottom: max(28px, env(safe-area-inset-bottom)); }
   .title-menu::after { background: linear-gradient(0deg, #110b13 5%, #110b13ce 34%, transparent 78%); }
   .title-character { inset: 0 0 auto; width: 100%; height: 74%; }
+  .title-menu.is-neon { background-position: 81% top; }
+  .title-menu.is-neon::after {
+    background: linear-gradient(0deg, #1a0a29 3%, #190a29e6 32%, #1c0b3260 56%, transparent 75%);
+  }
 }
