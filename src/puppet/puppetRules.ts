@@ -159,13 +159,18 @@ export const stitchTiming = {
   secondReleaseDelayMs: 145,
   throwMs: 210,
   impactMs: 1800,
+  secondImpactDelayMs: 450,
   recoveryPoseMs: 260,
   breakMs: 2000,
 } as const;
 
-export function stitchStage(elapsed: number) {
-  if (elapsed < stitchTiming.leadMs) return 'lead';
-  if (elapsed < stitchTiming.impactMs) return 'counter';
+export function stitchImpactAt(first: boolean) {
+  return stitchTiming.impactMs + (first ? 0 : stitchTiming.secondImpactDelayMs);
+}
+
+export function stitchStage(elapsed: number, first = true) {
+  if (elapsed < stitchReleaseAt(first)) return 'lead';
+  if (elapsed < stitchImpactAt(first)) return 'counter';
   return 'impact';
 }
 
@@ -187,8 +192,9 @@ export function stitchWristOffset(elapsed: number, first: boolean, brokenAt?: nu
     const drop = Math.sin(Math.PI * release) * 19;
     return { x: held.x * (1 - release), y: held.y * (1 - release) + drop };
   }
-  const held = pull(Math.min(elapsed, stitchTiming.impactMs));
-  const recovery = 1 - ease((elapsed - stitchTiming.impactMs) / stitchTiming.recoveryPoseMs);
+  const impact = stitchImpactAt(first);
+  const held = pull(Math.min(elapsed, impact));
+  const recovery = 1 - ease((elapsed - impact) / stitchTiming.recoveryPoseMs);
   return { x: held.x * recovery, y: held.y * recovery };
 }
 

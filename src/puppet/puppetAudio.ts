@@ -17,6 +17,9 @@ export class PuppetAudio {
   private paused = false;
   private line?: SpeechSynthesisUtterance;
   private bgmTimer?: number;
+  private scoreRevision = 0;
+  private workshopScore?: Promise<AudioBuffer[] | undefined>;
+  private workshopTracks: { source: AudioBufferSourceNode; gain: GainNode }[] = [];
   private step = 0;
   private voiceBuffers = new Map<PuppetVoiceClip, AudioBuffer>();
   private voiceLoad?: Promise<unknown>;
@@ -91,7 +94,52 @@ export class PuppetAudio {
   /** 啟動五聲音階暗黑民俗循環配樂（一階懸疑慢板 / 二階急促緊湊）。 */
   public startBgm(getPhase: () => 1 | 2, adaptive = false): void {
     this.stopBgm();
-    this.ensureCtx();
+    const ctx = this.ensureCtx();
+    if (adaptive && ctx) {
+      const revision = this.scoreRevision;
+      this.workshopScore ??= Promise.all([1, 2].map(async (phase) => {
+        const response = await fetch(`audio/puppet/bgm-phase${phase}.wav`);
+        if (!response.ok) throw new Error('Workshop score file unavailable');
+        return ctx.decodeAudioData(await response.arrayBuffer());
+      })).catch(() => undefined);
+      void this.workshopScore.then((buffers) => {
+        if (revision !== this.scoreRevision) return;
+        if (buffers) this.startWorkshopScore(ctx, buffers, getPhase());
+        else {
+          this.workshopScore = undefined;
+          this.startSynthScore(getPhase, adaptive);
+        }
+      });
+      return;
+    }
+    this.startSynthScore(getPhase, adaptive);
+  }
+
+  private startWorkshopScore(ctx: AudioContext, buffers: AudioBuffer[], phase: 1 | 2): void {
+    if (!this.score) return;
+    const score = this.score;
+    const start = ctx.currentTime + 0.03;
+    this.workshopTracks = buffers.map((buffer, index) => {
+      const source = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      source.buffer = buffer;
+      source.loop = true;
+      gain.gain.value = phase === index + 1 ? 0.7 : 0;
+      source.connect(gain).connect(score);
+      source.start(start);
+      return { source, gain };
+    });
+  }
+
+  public setWorkshopPhase(phase: 1 | 2): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.workshopTracks.forEach(({ gain }, index) => {
+      gain.gain.setTargetAtTime(phase === index + 1 ? 0.7 : 0, now, 0.16);
+    });
+  }
+
+  private startSynthScore(getPhase: () => 1 | 2, adaptive: boolean): void {
     this.step = 0;
     // 羽調式五聲音階頻率（Hz）：A3, C4, D4, E4, G4, A4, C5, D5
     const scale = [220, 261.63, 293.66, 329.63, 392.0, 440, 523.25, 587.33];
@@ -144,6 +192,13 @@ export class PuppetAudio {
   }
 
   public stopBgm(): void {
+    this.scoreRevision++;
+    for (const { source, gain } of this.workshopTracks) {
+      source.stop();
+      source.disconnect();
+      gain.disconnect();
+    }
+    this.workshopTracks = [];
     if (this.bgmTimer !== undefined) {
       window.clearTimeout(this.bgmTimer);
       this.bgmTimer = undefined;

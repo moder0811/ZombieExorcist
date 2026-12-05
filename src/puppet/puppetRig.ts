@@ -18,7 +18,7 @@ export interface RigState {
   staggered: boolean;
   phase: 1 | 2;
   jiggle?: { x: number; y: number };
-  wrists?: readonly { x: number; y: number; dx: number; dy: number }[];
+  wrists?: readonly { x: number; y: number; dx: number; dy: number; radius?: number }[];
 }
 
 export class PuppetLiveRig {
@@ -134,7 +134,7 @@ export class PuppetLiveRig {
         const py = (item.v - 0.5) * puppetFraming.height;
         for (const wrist of state.wrists) {
           const distance = Math.hypot(px - wrist.x, py - wrist.y);
-          const weight = Math.max(0, 1 - distance / 78) ** 2;
+          const weight = Math.max(0, 1 - distance / (wrist.radius ?? 78)) ** 2;
           ox += wrist.dx * weight * this.texW / puppetFraming.width;
           oy -= wrist.dy * weight * this.texH / puppetFraming.height;
         }

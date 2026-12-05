@@ -50,6 +50,7 @@ import {
   silkBindTiming,
   spiderwebTuning,
   stitchStage,
+  stitchImpactAt,
   stitchTiming,
   stitchReleaseAt,
   stitchWristOffset,
@@ -67,17 +68,8 @@ const stitchArt = {
   collapse: { origin: [0.51, 0.976], wrists: [[0.46, 0.46], [0.63, 0.46]], seal: [0.54, 0.3] },
 } as const;
 type StitchArtKey = keyof typeof stitchArt;
-const lanternArt = {
-  lift: { origin: [0.49, 0.973], hand: [0.78, 0.177], light: [0.729, 0.181] },
-  release: { origin: [0.49, 0.973], hand: [0.757, 0.205], light: [0.843, 0.185] },
-} as const;
-type LanternGesture = { side: -1 | 1; at: number; release: number; cyan: boolean };
+type LanternGesture = { side: -1 | 1; at: number; release: number };
 type SweepCast = { born: number; side: -1 | 1; thread: ThreadId; from?: { x: number; y: number } };
-const sweepArt = {
-  pull: { shoulder: [0.66, 0.178], wrist: [0.615, 0.213] },
-  slash: { shoulder: [0.615, 0.228], wrist: [0.483, 0.41] },
-} as const;
-const sweepOrigin = [0.49, 0.973] as const;
 
 interface LanternProjectile {
   kind: 'red' | 'cyanParry' | 'butterfly';
@@ -140,7 +132,7 @@ interface StitchNet {
   born: number;
   firstSide: -1 | 1;
   /** 左右兩張蜘蛛網的核心血量（歸零代表該側蜘蛛網已被玩家符咒燒毀）。 */
-  webs: { side: -1 | 1; x: number; y: number; hp: number; brokenAt?: number; released?: boolean }[];
+  webs: { side: -1 | 1; x: number; y: number; hp: number; brokenAt?: number; released?: boolean; landed?: boolean }[];
 }
 
 // 取得 DOM 元素輔助
@@ -281,17 +273,12 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   preload() {
-    this.load.image('sweep-art-pull', 'assets/puppet/maiden-shoulder-pull.webp');
-    this.load.image('sweep-art-slash', 'assets/puppet/maiden-shoulder-slash.webp');
-    this.load.image('lantern-art-lift', 'assets/puppet/maiden-lantern-lift.webp');
-    this.load.image('lantern-art-release', 'assets/puppet/maiden-lantern-release.webp');
     if (this.useStitchArt) {
       for (const key of Object.keys(stitchArt)) {
         this.load.image('stitch-art-' + key, 'assets/puppet/maiden-stitch-' + key + '.webp');
       }
     }
     this.load.image('puppet-bg', 'assets/puppet/puppet-stage-bg-v2.webp');
-    this.load.image('maiden-p1', 'assets/puppet/paper-maiden-phase1-full.webp');
     this.load.image('puppet-parade-mask', 'assets/puppet/paper-parade-mask.webp');
     this.load.image('puppet-parade-beast', 'assets/puppet/paper-parade-beast.webp');
     this.load.image('maiden-p2', 'assets/puppet/paper-maiden-p2-full.webp');
@@ -318,9 +305,9 @@ class PuppetStageScene extends Phaser.Scene {
     }));
 
     this.fxBack = this.add.graphics().setDepth(1);
-    this.rig = new PuppetLiveRig(this, 'maiden-p1', W / 2, 395, 0.72);
-    this.attackPose = this.add.image(0, 0, 'maiden-p1').setDepth(1.6).setVisible(false);
-    this.stitchOverlay = this.add.image(0, 0, 'maiden-p1').setDepth(1.61).setVisible(false);
+    this.rig = new PuppetLiveRig(this, 'maiden-p2', W / 2, 395, 0.72);
+    this.attackPose = this.add.image(0, 0, 'maiden-p2').setDepth(1.6).setVisible(false);
+    this.stitchOverlay = this.add.image(0, 0, 'maiden-p2').setDepth(1.61).setVisible(false);
     if (this.textures.exists('stitch-art-push') && this.game.renderer.type === Phaser.WEBGL) {
       this.stitchPushRig = new PuppetLiveRig(this, 'stitch-art-push', 0, 0, 1);
       this.stitchPushRig.setAlpha(0);
@@ -593,7 +580,6 @@ class PuppetStageScene extends Phaser.Scene {
     this.bossRecoilAt = this.coreHitAt = this.bossFlashUntil = -1000;
     this.rageMeter.reset();
     this.jiggle.reset();
-    this.rig.setTexture('maiden-p1');
     this.rig.setTint(undefined);
 
     const now = 0;
@@ -757,7 +743,7 @@ class PuppetStageScene extends Phaser.Scene {
     }
     if (this.silkStrain() > 0) return this.silkHand(left ? -1 : 1);
     if (this.stitchPose) return this.stitchHand(left ? -1 : 1);
-    if (this.castKind === 'lantern') return this.lanternHand(left ? -1 : 1, this.lastClock, this.hitArtMotion);
+    if (this.castKind === 'lantern') return this.lanternHand(left ? -1 : 1, this.lastClock);
     const end = left ? { x: -120, y: 27 } : { x: 121, y: 26 };
     return this.posePoint(Phaser.Math.Linear(t.anchorDx, end.x, blend), Phaser.Math.Linear(t.anchorDy, end.y, blend));
   }
@@ -784,8 +770,8 @@ class PuppetStageScene extends Phaser.Scene {
     }
 
     for (const net of this.stitchNets) {
-      if (stitchStage(this.lastClock - net.born) !== 'counter') continue;
       for (const web of net.webs) {
+        if (web.landed || stitchStage(this.lastClock - net.born, web.side === net.firstSide) !== 'counter') continue;
         const point = this.stitchWebPoint(net, web, this.lastClock - net.born);
         if (web.hp > 0 && point && Math.hypot(x - point.x, y - point.y) <= 58) {
           return { target: 'ribbon' };
@@ -820,7 +806,8 @@ class PuppetStageScene extends Phaser.Scene {
       : (phaseTwo ? { x: 18, y: -77 } : { x: -2, y: -27 });
     const blend = phaseTwo ? this.poseBlend() : 0;
     const base = this.posePoint(Phaser.Math.Linear(rest.x, cast.x, blend), Phaser.Math.Linear(rest.y, cast.y, blend));
-    return this.stitchArtAnchor(base);
+    const anchor = this.stitchArtAnchor(base);
+    return { x: anchor.x, y: anchor.y + 16 };
   }
 
   private isCoreOpen() {
@@ -829,7 +816,7 @@ class PuppetStageScene extends Phaser.Scene {
 
   private posePoint(dx: number, dy: number) {
     const angle = this.bossDrawTilt;
-    const phaseWidth = this.boss.phase === 1 ? 573 : 515;
+    const phaseWidth = 515;
     dx *= bossArt.width / (phaseWidth * 0.72);
     dy *= bossArt.height / (768 * 0.72);
     return {
@@ -854,8 +841,7 @@ class PuppetStageScene extends Phaser.Scene {
     if (!cast) return;
     const pose = puppetSweepPose(now - cast.born, this.sweepExit?.brokenAt);
     if (pose.pull + pose.slash + pose.drop <= 0) return;
-    return { cast, pose, authored: cast.side === 1
-      && this.textures.exists('sweep-art-pull') && this.textures.exists('sweep-art-slash') };
+    return { cast, pose };
   }
 
   private sweepOffsets(cast: SweepCast, pose: ReturnType<typeof puppetSweepPose>) {
@@ -865,7 +851,7 @@ class PuppetStageScene extends Phaser.Scene {
       const shoulder = t.id === cast.thread;
       return {
         id: t.id,
-        x: t.anchorDx * bossArt.width / (573 * 0.72),
+        x: t.anchorDx * bossArt.width / (515 * 0.72),
         y: t.anchorDy * bossArt.height / (768 * 0.72),
         dx: cutSide * (pose.pull * (shoulder ? 16 : 33) - pose.slash * (shoulder ? 11 : 69)),
         dy: -pose.pull * (shoulder ? 34 : 50) + pose.slash * (shoulder ? 12 : 28) + pose.drop * (shoulder ? 20 : 43),
@@ -880,53 +866,48 @@ class PuppetStageScene extends Phaser.Scene {
       base.x += offset.dx;
       base.y += offset.dy;
     }
-    if (motion.authored) {
-      const kind = thread.id === motion.cast.thread ? 'shoulder' : 'wrist';
-      for (const key of ['pull', 'slash'] as const) {
-        const [u, v] = sweepArt[key][kind];
-        const alpha = motion.pose[key] * this.hitArtMotion * (1 - motion.pose.drop * 0.55);
-        base.x = Phaser.Math.Linear(base.x, this.bossCenterX + (u - sweepOrigin[0]) * bossArt.width, alpha);
-        base.y = Phaser.Math.Linear(base.y, this.bossCenterY + (0.5 + v - sweepOrigin[1]) * bossArt.height, alpha);
-      }
-    }
     return base;
   }
 
-  private lanternPose(side: -1 | 1, at: number) {
+  private lanternWrist(side: -1 | 1, at: number) {
     const gesture = this.lanternGestures.find((item) => item.side === side
       && at >= item.at && at < item.release + puppetAttackTiming.lanternReleasePoseMs);
     const pose = gesture ? puppetLanternGesture(at - gesture.at, gesture.release - gesture.at) : { lift: 0, release: 0 };
-    return { pose, authored: this.boss.phase === 1 && side === 1 && !!gesture?.cyan
-      && this.textures.exists('lantern-art-lift') && this.textures.exists('lantern-art-release') };
+    return {
+      x: side * bossArt.width * 0.29,
+      y: bossArt.height * (side === -1 ? -0.06 : -0.16),
+      dx: side * (5 * pose.lift + 42 * pose.release),
+      dy: -47 * pose.lift - 9 * pose.release,
+    };
   }
 
-  private lanternWrist(side: -1 | 1, at: number) {
-    const { pose } = this.lanternPose(side, at);
-    const thread = this.boss.threads[side === -1 ? 2 : 3];
-    const base = this.boss.phase === 1
-      ? { x: thread.anchorDx * bossArt.width / (573 * 0.72), y: thread.anchorDy * bossArt.height / (768 * 0.72) }
-      : { x: side * bossArt.width * 0.29, y: bossArt.height * (side === -1 ? -0.06 : -0.16) };
-    return { ...base, dx: side * (5 * pose.lift + 42 * pose.release), dy: -47 * pose.lift - 9 * pose.release };
+  private lanternRigOffsets(now: number) {
+    return ([-1, 1] as const).flatMap((side) => {
+      const wrist = this.lanternWrist(side, now);
+      const sleeve = this.lanternWrist(side, now - 70);
+      const shoulderX = side * 37;
+      const shoulderY = -114;
+      return [
+        { x: shoulderX, y: shoulderY, dx: wrist.dx * 0.12, dy: wrist.dy * 0.20, radius: 37 },
+        { x: shoulderX + side * 19, y: (shoulderY + wrist.y) * 0.5,
+          dx: wrist.dx * 0.44, dy: wrist.dy * 0.56, radius: 43 },
+        { ...wrist, radius: 46 },
+        { x: wrist.x + side * 14, y: wrist.y + 47,
+          dx: sleeve.dx * 0.46, dy: sleeve.dy * 0.58, radius: 43 },
+      ];
+    });
   }
 
-  private lanternHand(side: -1 | 1, at: number, artMotion: number, point: 'hand' | 'light' = 'hand') {
+  private lanternHand(side: -1 | 1, at: number) {
     const wrist = this.lanternWrist(side, at);
     const meshVisible = this.game.renderer.type === Phaser.WEBGL;
     const x = wrist.x + (meshVisible ? wrist.dx : 0);
     const y = wrist.y + (meshVisible ? wrist.dy : 0);
     const angle = this.bossDrawTilt;
-    const arm = { x: x * Math.cos(angle) - y * Math.sin(angle), y: x * Math.sin(angle) + y * Math.cos(angle) };
-    const { pose, authored } = this.lanternPose(side, at);
-    const { height, width } = bossArt;
-    if (authored) {
-      for (const key of ['lift', 'release'] as const) {
-        const data = lanternArt[key];
-        const alpha = pose[key] * artMotion;
-        arm.x = Phaser.Math.Linear(arm.x, (data[point][0] - data.origin[0]) * width, alpha);
-        arm.y = Phaser.Math.Linear(arm.y, (0.5 + data[point][1] - data.origin[1]) * height, alpha);
-      }
-    }
-    return { x: this.bossCenterX + arm.x, y: this.bossCenterY + arm.y };
+    return {
+      x: this.bossCenterX + x * Math.cos(angle) - y * Math.sin(angle),
+      y: this.bossCenterY + x * Math.sin(angle) + y * Math.cos(angle),
+    };
   }
 
   private stitchWrist(side: -1 | 1) {
@@ -1002,7 +983,7 @@ class PuppetStageScene extends Phaser.Scene {
     const flip = pose.firstSide === 1;
     const layers: { key: StitchArtKey; alpha: number; flip?: boolean }[] = [
       { key: 'pull', alpha: blend(age / 180) * (1 - push), flip },
-      { key: 'push', alpha: push * (1 - blend((age - stitchTiming.impactMs) / stitchTiming.recoveryPoseMs)) },
+      { key: 'push', alpha: push * (1 - blend((age - stitchImpactAt(false)) / stitchTiming.recoveryPoseMs)) },
     ];
     if (brokenAt !== undefined) {
       const collapse = blend((age - brokenAt) / 190);
@@ -1113,7 +1094,10 @@ class PuppetStageScene extends Phaser.Scene {
     const sweep = this.sweepMotion(now);
     this.bossDrawTilt = this.boss.tiltRad + recoil * 0.075 + wristDrop + (sweep ? sweep.cast.side * sweep.pose.drop * 0.095 : 0);
 
-    const castProgress = this.castProgress();
+    const awakening = this.boss.phase === 2 && now < this.turnUntil
+      ? Math.sin(Math.PI * Phaser.Math.Clamp((now - this.boss.awakenedAt) / puppetAttackTiming.phaseTurnMs, 0, 1))
+      : 0;
+    const castProgress = Math.max(this.castProgress(), awakening * 0.8);
     const tint = now < this.bossFlashUntil ? 0xdbcaff : undefined;
     const jiggleOffset = fanService ? this.jiggle.step(inHitStop ? 0 : Math.min(40, delta)) : { x: 0, y: 0 };
     this.hitArtMotion = fanService && this.jiggle.active()
@@ -1137,7 +1121,7 @@ class PuppetStageScene extends Phaser.Scene {
         : this.castKind === 'butterfly' && now < this.castAnimUntil ? [this.butterflyWrist(now)]
         : this.silkStrain() > 0 ? [this.silkWrist(-1), this.silkWrist(1)]
         : this.stitchPose ? [this.stitchWrist(-1), this.stitchWrist(1)]
-        : this.castKind === 'lantern' ? [this.lanternWrist(-1, now), this.lanternWrist(1, now)] : undefined,
+        : this.castKind === 'lantern' ? this.lanternRigOffsets(now) : undefined,
     });
     this.drawAttackPose(castProgress, tint, this.hitArtMotion);
     const ease = Math.min(1, dt / 75);
@@ -1243,42 +1227,7 @@ class PuppetStageScene extends Phaser.Scene {
   private drawAttackPose(progress: number, tint: number | undefined, hitArtMotion: number) {
     this.stitchOverlay.setVisible(false);
     this.stitchPushRig?.setAlpha(0);
-    const sweep = this.sweepMotion(this.lastClock);
-    if (sweep) {
-      let opacity = 0;
-      for (const [key, sprite] of [['pull', this.attackPose], ['slash', this.stitchOverlay]] as const) {
-        const alpha = sweep.authored ? sweep.pose[key] * hitArtMotion * (1 - sweep.pose.drop * 0.55) : 0;
-        sprite.setVisible(alpha > 0);
-        if (alpha <= 0) continue;
-        sprite.setTexture('sweep-art-' + key).setOrigin(...sweepOrigin)
-          .setPosition(this.bossCenterX, this.bossCenterY + bossArt.height / 2)
-          .setDisplaySize(bossArt.width, bossArt.height).setRotation(0).setFlipX(false).setAlpha(alpha);
-        if (tint !== undefined) sprite.setTint(tint);
-        else sprite.clearTint();
-        opacity += alpha;
-      }
-      this.rig.setAlpha(1 - Math.min(1, opacity));
-      return;
-    }
-    if (this.castKind === 'lantern') {
-      const { pose, authored } = this.lanternPose(1, this.lastClock);
-      let opacity = 0;
-      for (const [key, sprite] of [['lift', this.attackPose], ['release', this.stitchOverlay]] as const) {
-        const alpha = authored ? pose[key] * hitArtMotion : 0;
-        sprite.setVisible(alpha > 0);
-        if (alpha <= 0) continue;
-        const { origin } = lanternArt[key];
-        sprite.setTexture('lantern-art-' + key).setOrigin(...origin)
-          .setPosition(this.bossCenterX, this.bossCenterY + bossArt.height / 2)
-          .setDisplaySize(bossArt.width, bossArt.height).setRotation(0).setFlipX(false).setAlpha(alpha);
-        if (tint !== undefined) sprite.setTint(tint);
-        else sprite.clearTint();
-        opacity += alpha;
-      }
-      this.rig.setAlpha(1 - Math.min(1, opacity));
-      return;
-    }
-    if (this.boss.phase === 1 || hitArtMotion < 0.88) {
+    if (this.boss.phase === 1 || this.castKind === 'lantern' || hitArtMotion < 0.88) {
       this.attackPose.setVisible(false);
       this.rig.setAlpha(1);
       return;
@@ -1441,8 +1390,8 @@ class PuppetStageScene extends Phaser.Scene {
     }
 
     for (const net of this.stitchNets) {
-      if (stitchStage(now - net.born) !== 'counter') continue;
       for (const web of net.webs) {
+        if (web.landed || stitchStage(now - net.born, web.side === net.firstSide) !== 'counter') continue;
         const point = this.stitchWebPoint(net, web, now - net.born);
         if (web.hp <= 0 || !point || Math.hypot(x - point.x, y - point.y) > 58) continue;
         const res = applySpiderwebShot(web.hp, element);
@@ -1541,6 +1490,7 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private enterPhase2(now: number) {
+    this.audio.setWorkshopPhase(2);
     this.reactionTextAt = -Infinity;
     this.stitchPose = undefined;
     this.sweep = undefined;
@@ -1552,7 +1502,6 @@ class PuppetStageScene extends Phaser.Scene {
     this.turnUntil = now + puppetAttackTiming.phaseTurnMs;
     this.nextAttackAt = this.turnUntil;
     this.attackCueUntil = 0;
-    this.rig.setTexture('maiden-p2');
     this.audio.playStitchCue('collapse');
     this.cameras.main.flash(320, 97, 50, 152);
     this.cameras.main.shake(260, 0.012);
@@ -1610,7 +1559,7 @@ class PuppetStageScene extends Phaser.Scene {
     if (attack === 'stitch') {
       this.castKind = 'stitch';
       this.castAnimStart = now;
-      this.castAnimUntil = now + stitchTiming.impactMs + stitchTiming.recoveryPoseMs;
+      this.castAnimUntil = now + stitchImpactAt(false) + stitchTiming.recoveryPoseMs;
       const net: StitchNet = {
         born: now,
         firstSide: this.stitchFirstSide,
@@ -1625,7 +1574,7 @@ class PuppetStageScene extends Phaser.Scene {
       this.nextAttackAt = this.castAnimUntil + recovery;
       this.audio.playStitchCue('pull');
       this.dom.stance.textContent = '合絲網 · 射破金核或橫劍格擋';
-      this.showAttackCue('合絲網 · 射破金核或橫劍格擋', now, stitchTiming.impactMs);
+      this.showAttackCue('合絲網 · 射破金核或橫劍格擋', now, stitchImpactAt(false));
       return;
     }
     if (attack === 'butterfly') {
@@ -1647,9 +1596,9 @@ class PuppetStageScene extends Phaser.Scene {
     const cross = attack === 'lanternCross';
     const kind = attack === 'violet' || cross ? 'red' : 'cyanParry';
     const first = this.spawnProjectile(kind, release, side);
-    this.lanternGestures.push({ side, at: now, release, cyan: kind === 'cyanParry' });
+    this.lanternGestures.push({ side, at: now, release });
     const last = cross ? this.spawnProjectile('cyanParry', release + timing.crossCyanDelayMs, side === 1 ? -1 : 1) : first;
-    if (cross) this.lanternGestures.push({ side: last.side, at: last.born - timing.lanternWindupMs, release: last.born, cyan: true });
+    if (cross) this.lanternGestures.push({ side: last.side, at: last.born - timing.lanternWindupMs, release: last.born });
     this.audio.playLanternCue('windup');
     this.castAnimUntil = last.born + timing.lanternReleasePoseMs;
     this.nextAttackAt = Math.max(last.born + last.duration, first.born + first.duration) + recovery;
@@ -1735,25 +1684,35 @@ class PuppetStageScene extends Phaser.Scene {
       return;
     }
     const side = this.reactionTextSide;
-    const x = this.bossCenterX + side * (158 + elapsed * 0.042);
-    const y = this.bossCenterY - 102 - elapsed * 0.058;
+    const x = this.bossCenterX + side * (191 + elapsed * 0.06);
+    const y = this.bossCenterY - 35 - elapsed * 0.025;
     const nearSight = Math.abs(x - this.pointerX) < 88 && Math.abs(y - this.pointerY) < 48;
     const alpha = Math.min(1, (500 - elapsed) / 165);
     const scale = 1 + 0.13 * Math.max(0, 1 - elapsed / 100);
-    this.reactionText.setVisible(!nearSight).setPosition(x, y).setAlpha(alpha).setScale(scale);
+    const core = this.corePoint();
+    const nearCore = this.isCoreOpen() && Math.abs(x - core.x) < 92 && Math.abs(y - core.y) < 55;
+    this.reactionText.setVisible(!nearSight && !nearCore).setPosition(x, y).setAlpha(alpha).setScale(scale);
   }
 
   private drawAwakenedAura(now: number, cast: number) {
-    for (let i = 0; i < 14; i++) {
-      const lift = (now * 0.0006 + i / 14) % 1;
+    const t = now / 1000;
+    const intensity = 0.7 + 0.3 * cast;
+    for (let i = 0; i < 10; i++) {
+      const drift = (t * 0.52 + i / 10) % 1;
       const side = i % 2 === 0 ? -1 : 1;
-      const bend = Math.sin(now * 0.003 + i * 2);
-      const x = this.bossCenterX + side * (126 + 72 * lift + 28 * cast) + bend * 42;
-      const y = this.bossCenterY + 250 - 510 * lift;
-      const strength = Math.sin(Math.PI * lift) * (0.48 + 0.35 * cast);
-      this.fxBack.fillStyle(0x361950, strength * 0.26).fillEllipse(x, y, 66, 116);
-      this.fxBack.fillStyle(i % 3 === 0 ? 0xc39ded : 0x7650a6, strength)
-        .fillTriangle(x - 6, y + 9, x + 9, y + 1, x + bend * 9, y - 15);
+      const x = this.bossCenterX + side * (100 + 31 * Math.sin(i * 2.4 + drift * Math.PI));
+      const y = this.bossCenterY + 205 - drift * 390;
+      const opacity = Math.sin(drift * Math.PI) * intensity;
+      const color = i % 3 === 0 ? 0xc14578 : 0x8a47ce;
+      for (const [width, alpha] of [[19, 0.12], [5, 0.36]]) {
+        this.fxBack.lineStyle(width, color, opacity * alpha).beginPath().moveTo(x, y);
+        for (let step = 1; step <= 8; step++) {
+          const p = step / 8;
+          const bend = Math.sin(p * 4.5 + t * 3.6 + i) - Math.sin(t * 3.6 + i);
+          this.fxBack.lineTo(x + bend * 27 + side * p * 19, y - p * 112);
+        }
+        this.fxBack.strokePath();
+      }
     }
   }
 
@@ -1837,7 +1796,7 @@ class PuppetStageScene extends Phaser.Scene {
       const parry = l.kind === 'cyanParry';
       const key = l.kind === 'butterfly' ? 'puppet-butterfly' : parry ? 'puppet-lantern-cyan' : 'puppet-lantern-violet';
       if (p < 0) {
-        const anchor = this.lanternHand(l.side, now, this.hitArtMotion, 'light');
+        const anchor = this.lanternHand(l.side, now);
         l.fromX = anchor.x;
         l.fromY = anchor.y;
         const charge = Math.max(0, 1 - (l.born - now) / puppetAttackTiming.lanternWindupMs);
@@ -1848,7 +1807,7 @@ class PuppetStageScene extends Phaser.Scene {
       }
       if (!l.released) {
         const origin = l.kind === 'butterfly' ? this.butterflyHand(l.born)
-          : this.lanternHand(l.side, l.born, this.hitArtMotion, 'light');
+          : this.lanternHand(l.side, l.born);
         l.fromX = origin.x;
         l.fromY = origin.y;
         l.released = true;
@@ -1974,29 +1933,30 @@ class PuppetStageScene extends Phaser.Scene {
     for (let i = this.stitchNets.length - 1; i >= 0; i--) {
       const net = this.stitchNets[i];
       const elapsed = now - net.born;
-      const stage = stitchStage(elapsed);
-      const aliveWebs = net.webs.filter((w) => w.hp > 0);
       this.drawSpiderwebs(net, elapsed);
-      if (stage === 'impact') {
-        this.stitchNets.splice(i, 1);
+      for (const web of net.webs) {
+        if (web.hp <= 0 || web.landed || elapsed < stitchImpactAt(web.side === net.firstSide)) continue;
+        web.landed = true;
+        const contactX = W / 2 + web.side * 200;
         const g = guardQuality(this.inputState.warding, realMs - this.inputState.guardPressedAt);
-        const dmg = aliveWebs.length * 12;
+        const dmg = 12;
         const hit = resolvePlayerHit(dmg, g, this.ward, this.playerHp, now, { perfectAsNormal: true });
         this.playerHp -= hit.taken;
         if (hit.counted) {
           this.audio.playStitchCue('impact');
           this.stats.hits++;
           this.cameras.main.shake(170, 0.009);
-          this.feedback.number(W / 2, H * 0.44, hit.taken, 'player', now);
+          this.feedback.number(contactX, H * 0.55, hit.taken, 'player', now);
           if (this.playerHp <= 0) { this.showEnd(false); return; }
         } else {
           this.stats.guards++;
           this.sfx.play('blocked');
           this.lastGuardAt = now;
-          this.paperImpact(W / 2, H * 0.44, 'snap', now);
-          this.feedback.number(W / 2, H * 0.44, hit.absorbed, 'ward', now);
+          this.paperImpact(contactX, H * 0.55, 'snap', now);
+          this.feedback.number(contactX, H * 0.55, hit.absorbed, 'ward', now);
         }
       }
+      if (net.webs.every((web) => web.hp <= 0 || web.landed)) this.stitchNets.splice(i, 1);
     }
   }
 
@@ -2015,7 +1975,7 @@ class PuppetStageScene extends Phaser.Scene {
   private drawSpiderwebs(net: StitchNet, elapsed: number) {
     const fx = this.fxFront;
     for (const web of net.webs) {
-      if (web.hp <= 0) continue;
+      if (web.hp <= 0 || web.landed) continue;
       const hand = this.stitchHand(web.side);
       const first = web.side === net.firstSide;
       const releaseAt = stitchReleaseAt(first);
@@ -2031,7 +1991,7 @@ class PuppetStageScene extends Phaser.Scene {
         continue;
       }
       const { x: cx, y: cy } = point;
-      const progress = Math.min(1, (elapsed - releaseAt) / (stitchTiming.impactMs - releaseAt));
+      const progress = Math.min(1, (elapsed - releaseAt) / (stitchImpactAt(first) - releaseAt));
       const open = Math.min(1, (elapsed - releaseAt) / stitchTiming.throwMs);
       const radius = 34 + 49 * open + 44 * progress ** 2 + 69 * progress ** 6;
 

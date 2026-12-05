@@ -371,7 +371,7 @@ body.in-nether #input-mode, body.in-nether #mute, body.in-nether #fullscreen { d
 #panel.chapter-screen.puppet-title {
   --chapter-accent: #ddc3fa;
   --chapter-dark: #140d21;
-  --chapter-portrait: url('/assets/puppet/paper-maiden-phase1-full.webp');
+  --chapter-portrait: url('/assets/puppet/paper-maiden-p2-full.webp');
   --chapter-scene: url('/assets/puppet/puppet-stage-bg-v2.webp');
 }
 #panel.chapter-screen.yuki-title {

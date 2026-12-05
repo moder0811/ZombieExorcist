@@ -26,8 +26,15 @@ import {
 
 describe('紙紮花娘出招節奏', () => {
   it('合絲網只允許在亮核後、撞擊前反制', () => {
-    expect([0, 449, 450, 1799, 1800, 2000].map(stitchStage))
+    expect([0, 449, 450, 1799, 1800, 2000].map((elapsed) => stitchStage(elapsed)))
       .toEqual(['lead', 'lead', 'counter', 'counter', 'impact', 'impact']);
+  });
+
+  it('keeps the second web vulnerable for 450 ms after the first impact', () => {
+    expect(stitchStage(1800, true)).toBe('impact');
+    expect(stitchStage(1800, false)).toBe('counter');
+    expect(stitchStage(2249, false)).toBe('counter');
+    expect(stitchStage(2250, false)).toBe('impact');
   });
 
   it('先抬發力側，斷線時保留接觸姿勢再卸力', () => {
@@ -37,7 +44,8 @@ describe('紙紮花娘出招節奏', () => {
     expect(stitchWristOffset(brokenAt, true, brokenAt)).toEqual(stitchWristOffset(brokenAt, true));
     expect(stitchWristOffset(brokenAt + 230, true, brokenAt).y).toBeCloseTo(0);
     expect(stitchWristOffset(brokenAt + 230, false).x).toBeGreaterThan(0);
-    expect(stitchWristOffset(2060, false)).toEqual({ x: 0, y: -0 });
+    expect(stitchWristOffset(2060, false).x).toBeGreaterThan(0);
+    expect(stitchWristOffset(2510, false)).toEqual({ x: 0, y: -0 });
   });
 
   it('一階先教彈反與肩線，二階才考雙網、補給與絲繭', () => {
