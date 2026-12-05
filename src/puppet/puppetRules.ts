@@ -70,11 +70,24 @@ export const puppetAttackTiming = {
   recoveryMs: { 1: 1450, 2: 980 },
   lanternWindupMs: 620,
   heldLanternWindupMs: 1030,
+  lanternFlickMs: 125,
   lanternReleasePoseMs: 320,
   crossCyanDelayMs: 1050,
   cyanFlightMs: 1200,
   violetFlightMs: 1850,
 } as const;
+
+export function puppetLanternGesture(elapsed: number, windupMs: number) {
+  const ease = (value: number) => {
+    const t = Math.max(0, Math.min(1, value));
+    return t * t * (3 - 2 * t);
+  };
+  const hold = ease(elapsed / Math.min(270, windupMs * 0.55));
+  const { lanternFlickMs, lanternReleasePoseMs } = puppetAttackTiming;
+  const flick = ease((elapsed - windupMs + lanternFlickMs) / lanternFlickMs);
+  const recover = 1 - ease((elapsed - windupMs) / lanternReleasePoseMs);
+  return { lift: hold * (1 - flick) * recover, release: flick * recover };
+}
 
 /** 青燈先被線牽在手旁，放手後向外拉弧，再以透視加速撞向鏡頭。 */
 export function puppetLanternTrajectory(progress: number, cyan: boolean, side: -1 | 1) {

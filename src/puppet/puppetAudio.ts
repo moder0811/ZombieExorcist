@@ -146,6 +146,15 @@ export class PuppetAudio {
 
   /** 雙網的拉絲、裂結與失衡共用弦音，靠音高走向與起音辨識。 */
   public playStitchCue(cue: 'pull' | 'chip' | 'collapse' | 'impact' | 'resolve' | 'body' | 'release'): void {
+    this.playActionCue(cue);
+  }
+
+  public playLanternCue(cue: 'windup' | 'flick' | 'window'): void {
+    this.playActionCue(cue);
+  }
+
+  private playActionCue(cue: 'pull' | 'chip' | 'collapse' | 'impact' | 'resolve' | 'body' | 'release'
+    | 'windup' | 'flick' | 'window'): void {
     const ctx = this.ensureCtx();
     if (!ctx || !this.master) return;
     const tones = {
@@ -156,6 +165,9 @@ export class PuppetAudio {
       resolve: [294, 441, 0.82, 0.13],
       body: [330, 108, 0.10, 0.12],
       release: [122, 440, 0.22, 0.15],
+      windup: [638, 414, 0.23, 0.075],
+      flick: [436, 117, 0.185, 0.13],
+      window: [1080, 882, 0.095, 0.069],
     } as const;
     const [from, to, length, volume] = tones[cue];
     const now = ctx.currentTime;

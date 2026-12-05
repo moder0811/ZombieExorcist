@@ -10,6 +10,7 @@ import {
   puppetAttackAt,
   puppetAttackTiming,
   puppetLanternTrajectory,
+  puppetLanternGesture,
   puppetChestZones,
   puppetTuning,
   refreshPuppetThreads,
@@ -51,6 +52,15 @@ describe('紙紮花娘出招節奏', () => {
     expect(t.crossCyanDelayMs + t.cyanFlightMs - t.violetFlightMs).toBe(400);
     expect(puppetLanternTrajectory(1, true, 1).radius)
       .toBeGreaterThan(puppetLanternTrajectory(0.75, true, 1).radius * 2);
+  });
+
+  it('兩種前搖都在離手前才甩腕，並在 320 ms 後回到站姿', () => {
+    for (const windup of [puppetAttackTiming.lanternWindupMs, puppetAttackTiming.heldLanternWindupMs]) {
+      expect(puppetLanternGesture(300, windup)).toEqual({ lift: 1, release: 0 });
+      expect(puppetLanternGesture(windup - 60, windup).release).toBeGreaterThan(0);
+      expect(puppetLanternGesture(windup, windup)).toEqual({ lift: 0, release: 1 });
+      expect(puppetLanternGesture(windup + 320, windup)).toEqual({ lift: 0, release: 0 });
+    }
   });
 
   it('兩張網依手勢分開擲出，紙獅在兩側面具之後抵達', () => {
