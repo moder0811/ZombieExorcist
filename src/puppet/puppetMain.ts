@@ -112,13 +112,16 @@ type LanternAftermath = {
   side: -1 | 1; blocked: boolean;
 };
 
+const butterflyTiming = { windupMs: 320, settleMs: 260, flightMs: 2300 } as const;
+
 function projectilePoint(projectile: LanternProjectile, now: number) {
   const p = (now - projectile.born) / projectile.duration;
   if (p < 0 || p >= 1) return undefined;
   if (projectile.kind === 'butterfly') {
+    if (!projectile.released) return undefined;
     return {
-      x: Phaser.Math.Linear(projectile.fromX, projectile.toX, p) + Math.sin(now * 0.012 + projectile.phaseSeed) * 34,
-      y: Phaser.Math.Linear(projectile.fromY, projectile.toY, p),
+      x: Phaser.Math.Linear(projectile.fromX, projectile.toX, p) + Math.sin(p * 12 + projectile.phaseSeed) * 28 * Math.sin(p * Math.PI),
+      y: Phaser.Math.Linear(projectile.fromY, projectile.toY, p) - Math.sin(p * Math.PI) * 32,
       hitRadius: 32 + p * 18,
       radius: 12 + p * 24,
     };
@@ -220,7 +223,8 @@ class PuppetStageScene extends Phaser.Scene {
   private hitArtMotion = 1;
   private castAnimUntil = 0;
   private castAnimStart = 0;
-  private castKind?: 'lantern' | 'stitch';
+  private castKind?: 'lantern' | 'stitch' | 'butterfly';
+  private butterflySide: -1 | 1 = 1;
 
   // 二階「百絲縛魂」子彈時間絲繭與 30% 血終極詛咒（拖入紙紮絲獄）
   private silkCocoons: { x: number; y: number; hp: number }[] = [];
@@ -730,6 +734,9 @@ class PuppetStageScene extends Phaser.Scene {
     const isWrist = t.id === 'leftWrist' || t.id === 'rightWrist';
     if (!isWrist || !this.castKind) return this.posePoint(t.anchorDx, t.anchorDy);
     const left = t.id === 'leftWrist';
+    if (this.castKind === 'butterfly' && (left ? -1 : 1) === this.butterflySide) {
+      return this.butterflyHand(this.lastClock);
+    }
     if (this.silkStrain() > 0) return this.silkHand(left ? -1 : 1);
     if (this.stitchPose) return this.stitchHand(left ? -1 : 1);
     if (this.castKind === 'lantern') return this.lanternHand(left ? -1 : 1, this.lastClock, this.hitArtMotion);
@@ -814,7 +821,8 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private castProgress() {
-    if (this.stitchPose || this.sweep || this.sweepExit || this.castKind === 'lantern' || this.silkStrain() > 0) return 0;
+    if (this.stitchPose || this.sweep || this.sweepExit || this.castKind === 'lantern'
+      || this.castKind === 'butterfly' || this.silkStrain() > 0) return 0;
     if (this.lastClock >= this.castAnimUntil) return 0;
     return Math.sin(((this.lastClock - this.castAnimStart) / Math.max(1, this.castAnimUntil - this.castAnimStart)) * Math.PI);
   }
@@ -911,6 +919,27 @@ class PuppetStageScene extends Phaser.Scene {
       ? stitchWristOffset(this.lastClock - pose.born, side === pose.firstSide, web.brokenAt)
       : { x: 0, y: 0 };
     return { x: thread.anchorDx, y: thread.anchorDy, dx: side * offset.x, dy: offset.y };
+  }
+
+  private butterflyWrist(at: number) {
+    const side = this.butterflySide;
+    const thread = this.boss.threads[side === -1 ? 2 : 3];
+    const age = at - this.castAnimStart;
+    const { windupMs, settleMs } = butterflyTiming;
+    const draw = Phaser.Math.SmoothStep(age, 0, windupMs - 85);
+    const open = Phaser.Math.SmoothStep(age, windupMs - 85, windupMs);
+    const settle = 1 - Phaser.Math.SmoothStep(age, windupMs, windupMs + settleMs);
+    return {
+      x: thread.anchorDx,
+      y: thread.anchorDy,
+      dx: side * (-28 * draw + 54 * open) * settle,
+      dy: (-52 * draw + 14 * open) * settle,
+    };
+  }
+
+  private butterflyHand(at: number) {
+    const { x, y, dx, dy } = this.butterflyWrist(at);
+    return this.game.renderer.type === Phaser.WEBGL ? this.posePoint(x + dx, y + dy) : this.posePoint(x, y);
   }
 
   private silkStrain() {
@@ -1087,6 +1116,7 @@ class PuppetStageScene extends Phaser.Scene {
       phase: this.boss.phase,
       jiggle: jiggleOffset,
       wrists: sweep ? this.sweepOffsets(sweep.cast, sweep.pose)
+        : this.castKind === 'butterfly' && now < this.castAnimUntil ? [this.butterflyWrist(now)]
         : this.silkStrain() > 0 ? [this.silkWrist(-1), this.silkWrist(1)]
         : this.stitchPose ? [this.stitchWrist(-1), this.stitchWrist(1)]
         : this.castKind === 'lantern' ? [this.lanternWrist(-1, now), this.lanternWrist(1, now)] : undefined,
@@ -1362,11 +1392,16 @@ class PuppetStageScene extends Phaser.Scene {
         l.sprite?.destroy();
         this.projectiles.splice(i, 1);
         this.bursts.push({ x: lx, y: ly, born: now, duration: 360, element });
-        this.sfx.play('lanternBreak');
+        if (l.kind === 'butterfly') {
+          this.audio.playButterflyCue('reward');
+          this.paperImpact(lx, ly, 'snap', now);
+        } else this.sfx.play('lanternBreak');
         const heal = l.kind === 'butterfly' ? healTuning.butterfly : 5;
+        const before = this.playerHp;
         this.playerHp = healPlayer(this.playerHp, heal, this.maxPlayerHp);
         this.spirit = Math.min(this.maxSpirit, this.spirit + 6);
-        this.feedback.number(lx, ly, heal, 'heal', now);
+        const displayedHeal = l.kind === 'butterfly' ? this.playerHp - before : heal;
+        if (displayedHeal > 0) this.feedback.number(lx, ly, displayedHeal, 'heal', now);
         return;
       }
     }
@@ -1549,7 +1584,12 @@ class PuppetStageScene extends Phaser.Scene {
       return;
     }
     if (attack === 'butterfly') {
-      const butterfly = this.spawnProjectile('butterfly', now, side);
+      this.castKind = 'butterfly';
+      this.butterflySide = side;
+      this.castAnimStart = now;
+      const release = now + butterflyTiming.windupMs;
+      this.castAnimUntil = release + butterflyTiming.settleMs;
+      const butterfly = this.spawnProjectile('butterfly', release, side);
       this.nextAttackAt = butterfly.born + butterfly.duration + recovery;
       this.showAttackCue('金紙蝶 · 擲符擊破可回血', now, 900);
       return;
@@ -1686,7 +1726,7 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private spawnProjectile(kind: LanternProjectile['kind'], now: number, side: -1 | 1) {
-    const origin = kind === 'butterfly' ? this.posePoint(side * 75, -35)
+    const origin = kind === 'butterfly' ? this.butterflyHand(now)
       : this.boss.phase === 1 ? this.threadBottomPos(this.boss.threads[side === -1 ? 2 : 3])
         : this.posePoint(side * 82, side === -1 ? 102 : 60);
     // 拉開上・中・下三路空間，不再全部壓在 H - 70 底邊（對齊 S02_02 空間鐵律）
@@ -1703,7 +1743,7 @@ class PuppetStageScene extends Phaser.Scene {
       toY: targetY,
       born: now,
       duration: kind === 'cyanParry' ? puppetAttackTiming.cyanFlightMs
-        : kind === 'butterfly' ? 2300 : puppetAttackTiming.violetFlightMs,
+        : kind === 'butterfly' ? butterflyTiming.flightMs : puppetAttackTiming.violetFlightMs,
       phaseSeed: Math.random() * 6,
       side,
     };
@@ -1715,7 +1755,14 @@ class PuppetStageScene extends Phaser.Scene {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const l = this.projectiles[i];
       const p = (now - l.born) / l.duration;
-      if (p < 0 && l.kind === 'butterfly') continue;
+      if (p < 0 && l.kind === 'butterfly') {
+        const { x, y } = this.butterflyHand(now);
+        const open = Phaser.Math.SmoothStep(now - this.castAnimStart, 65, butterflyTiming.windupMs);
+        l.sprite ??= this.add.image(x, y, 'puppet-butterfly').setDepth(2.7);
+        l.sprite.setPosition(x, y).setDisplaySize(5 + open * 22, 15 + open * 16)
+          .setAlpha(open).setRotation(l.side * (0.7 - open * 0.5));
+        continue;
+      }
       const parry = l.kind === 'cyanParry';
       const key = l.kind === 'butterfly' ? 'puppet-butterfly' : parry ? 'puppet-lantern-cyan' : 'puppet-lantern-violet';
       if (p < 0) {
@@ -1728,12 +1775,14 @@ class PuppetStageScene extends Phaser.Scene {
           .setAlpha(charge * 0.9).setRotation(l.side * charge * 0.23);
         continue;
       }
-      if (!l.released && l.kind !== 'butterfly') {
-        const origin = this.lanternHand(l.side, l.born, this.hitArtMotion, 'light');
+      if (!l.released) {
+        const origin = l.kind === 'butterfly' ? this.butterflyHand(l.born)
+          : this.lanternHand(l.side, l.born, this.hitArtMotion, 'light');
         l.fromX = origin.x;
         l.fromY = origin.y;
         l.released = true;
-        this.audio.playLanternCue('flick');
+        if (l.kind === 'butterfly') this.audio.playButterflyCue('flutter');
+        else this.audio.playLanternCue('flick');
       }
       const point = projectilePoint(l, now);
       const r = point?.radius ?? puppetLanternTrajectory(1, parry, l.side).radius;
@@ -1742,9 +1791,14 @@ class PuppetStageScene extends Phaser.Scene {
       l.sprite ??= this.add.image(lx, ly, key).setDepth(2.7);
       const size = r * 2.58;
       if (l.kind === 'butterfly') {
+        if (!point) {
+          l.sprite.destroy();
+          this.projectiles.splice(i, 1);
+          continue;
+        }
         const wingScale = 0.55 + Math.abs(Math.sin(now * 0.015 + l.phaseSeed)) * 0.45;
         l.sprite.setPosition(lx, ly).setDisplaySize(size * wingScale, size)
-          .setRotation(Math.sin(now * 0.01 + l.phaseSeed) * 0.18);
+          .setAlpha(p > 0.9 ? (1 - p) * 10 : 1).setRotation(Math.sin(now * 0.01 + l.phaseSeed) * 0.18);
       } else {
         const perfect = parry && l.born + l.duration - now <= perfectGuardMs;
         if (perfect && !l.windowCued) {
@@ -1766,7 +1820,6 @@ class PuppetStageScene extends Phaser.Scene {
 
       if (p >= 1) {
         this.projectiles.splice(i, 1);
-        if (l.kind === 'butterfly') { l.sprite.destroy(); continue; }
         const contactSprite = l.sprite;
         const g = guardQuality(this.inputState.warding, realMs - this.inputState.guardPressedAt);
         const dmg = l.kind === 'cyanParry' ? 22 : 16;

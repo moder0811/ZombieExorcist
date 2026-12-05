@@ -161,8 +161,12 @@ export class PuppetAudio {
     this.playActionCue(cue);
   }
 
+  public playButterflyCue(cue: 'flutter' | 'reward'): void {
+    this.playActionCue(cue);
+  }
+
   private playActionCue(cue: 'pull' | 'chip' | 'collapse' | 'impact' | 'resolve' | 'body' | 'release'
-    | 'windup' | 'flick' | 'window' | 'strain' | 'slash' | 'gather' | 'seal' | 'unravel' | 'lash'): void {
+    | 'windup' | 'flick' | 'window' | 'strain' | 'slash' | 'gather' | 'seal' | 'unravel' | 'lash' | 'flutter' | 'reward'): void {
     const ctx = this.ensureCtx();
     if (!ctx || !this.master) return;
     const tones = {
@@ -182,6 +186,8 @@ export class PuppetAudio {
       seal: [525, 170, 0.21, 0.13],
       unravel: [720, 290, 0.27, 0.11],
       lash: [280, 61, 0.28, 0.17],
+      flutter: [845, 1320, 0.12, 0.065],
+      reward: [620, 930, 0.25, 0.10],
     } as const;
     const [from, to, length, volume] = tones[cue];
     const now = ctx.currentTime;
