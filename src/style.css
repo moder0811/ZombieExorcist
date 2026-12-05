@@ -224,9 +224,8 @@
   .screen-controls #touch-controls {
     padding: 0 max(1.5%, env(safe-area-inset-right)) max(2%, env(safe-area-inset-bottom)) max(3%, env(safe-area-inset-left));
   }
-  /* 左拇指從盤心往下拖時，需要留足行程才能把準星帶到畫面下緣。 */
-  .screen-controls #touch-aim { margin-bottom: max(48px, 20dvh); }
-  .bride-game.screen-controls #touch-aim {
+  /* 橫向觸控共用版位，拉開瞄準盤與符種顯示。 */
+  .screen-controls #touch-aim {
     width: clamp(64px, 24dvh, 96px);
     height: clamp(64px, 24dvh, 96px);
     margin-bottom: clamp(10px, 7dvh, 32px);
