@@ -157,8 +157,12 @@ export class PuppetAudio {
     this.playActionCue(cue);
   }
 
+  public playSilkCue(cue: 'gather' | 'seal' | 'unravel' | 'lash'): void {
+    this.playActionCue(cue);
+  }
+
   private playActionCue(cue: 'pull' | 'chip' | 'collapse' | 'impact' | 'resolve' | 'body' | 'release'
-    | 'windup' | 'flick' | 'window' | 'strain' | 'slash'): void {
+    | 'windup' | 'flick' | 'window' | 'strain' | 'slash' | 'gather' | 'seal' | 'unravel' | 'lash'): void {
     const ctx = this.ensureCtx();
     if (!ctx || !this.master) return;
     const tones = {
@@ -174,6 +178,10 @@ export class PuppetAudio {
       window: [1080, 882, 0.095, 0.069],
       strain: [153, 296, 0.38, 0.10],
       slash: [880, 95, 0.22, 0.14],
+      gather: [138, 335, 0.48, 0.09],
+      seal: [525, 170, 0.21, 0.13],
+      unravel: [720, 290, 0.27, 0.11],
+      lash: [280, 61, 0.28, 0.17],
     } as const;
     const [from, to, length, volume] = tones[cue];
     const now = ctx.currentTime;

@@ -226,6 +226,7 @@ class PuppetStageScene extends Phaser.Scene {
   private silkCocoons: { x: number; y: number; hp: number }[] = [];
   private silkBindEndReal = 0;
   private silkLeadUntil = 0;
+  private silkRelease?: { at: number; strain: number };
 
   private pointerX = W / 2;
   private pointerY = H * 0.42;
@@ -563,6 +564,7 @@ class PuppetStageScene extends Phaser.Scene {
     this.silkCocoons = [];
     this.silkBindEndReal = 0;
     this.silkLeadUntil = 0;
+    this.silkRelease = undefined;
     this.turnUntil = 0;
     this.sweep = undefined;
     this.sweepExit = undefined;
@@ -728,6 +730,7 @@ class PuppetStageScene extends Phaser.Scene {
     const isWrist = t.id === 'leftWrist' || t.id === 'rightWrist';
     if (!isWrist || !this.castKind) return this.posePoint(t.anchorDx, t.anchorDy);
     const left = t.id === 'leftWrist';
+    if (this.silkStrain() > 0) return this.silkHand(left ? -1 : 1);
     if (this.stitchPose) return this.stitchHand(left ? -1 : 1);
     if (this.castKind === 'lantern') return this.lanternHand(left ? -1 : 1, this.lastClock, this.hitArtMotion);
     const end = left ? { x: -120, y: 27 } : { x: 121, y: 26 };
@@ -811,7 +814,7 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private castProgress() {
-    if (this.stitchPose || this.sweep || this.sweepExit || this.castKind === 'lantern') return 0;
+    if (this.stitchPose || this.sweep || this.sweepExit || this.castKind === 'lantern' || this.silkStrain() > 0) return 0;
     if (this.lastClock >= this.castAnimUntil) return 0;
     return Math.sin(((this.lastClock - this.castAnimStart) / Math.max(1, this.castAnimUntil - this.castAnimStart)) * Math.PI);
   }
@@ -908,6 +911,28 @@ class PuppetStageScene extends Phaser.Scene {
       ? stitchWristOffset(this.lastClock - pose.born, side === pose.firstSide, web.brokenAt)
       : { x: 0, y: 0 };
     return { x: thread.anchorDx, y: thread.anchorDy, dx: side * offset.x, dy: offset.y };
+  }
+
+  private silkStrain() {
+    if (this.silkLeadUntil > 0) {
+      const age = this.lastClock - this.castAnimStart;
+      return Phaser.Math.SmoothStep(age, 0, silkBindTiming.windupMs * 0.74);
+    }
+    if (this.silkCocoons.length > 0) return 1;
+    if (!this.silkRelease) return 0;
+    const age = this.lastClock - this.silkRelease.at;
+    return this.silkRelease.strain * (1 - Phaser.Math.SmoothStep(age, 0, 330));
+  }
+
+  private silkWrist(side: -1 | 1) {
+    const thread = this.boss.threads[side === -1 ? 2 : 3];
+    const strain = this.silkStrain();
+    return { x: thread.anchorDx, y: thread.anchorDy, dx: -side * 38 * strain, dy: -64 * strain };
+  }
+
+  private silkHand(side: -1 | 1) {
+    const { x, y, dx, dy } = this.silkWrist(side);
+    return this.game.renderer.type === Phaser.WEBGL ? this.posePoint(x + dx, y + dy) : this.posePoint(x, y);
   }
 
   private stitchHand(side: -1 | 1) {
@@ -1015,7 +1040,9 @@ class PuppetStageScene extends Phaser.Scene {
       this.silkCocoons = silkBindLayout.map((pt) => ({ ...pt, hp: 2 }));
       this.silkBindEndReal = this.battleElapsed + silkBindTiming.counterRealMs;
       this.dom.stance.textContent = '百絲縛魂 · 火符一發破繭';
+      this.showAttackCue('擊破絲繭 · 火符一發，其他符兩發', now, silkBindTiming.counterRealMs * silkBindTiming.slowFactor);
       this.audio.duckScore(0.3);
+      this.audio.playSilkCue('seal');
     }
     if (this.stageState !== 'battle') return;
 
@@ -1060,6 +1087,7 @@ class PuppetStageScene extends Phaser.Scene {
       phase: this.boss.phase,
       jiggle: jiggleOffset,
       wrists: sweep ? this.sweepOffsets(sweep.cast, sweep.pose)
+        : this.silkStrain() > 0 ? [this.silkWrist(-1), this.silkWrist(1)]
         : this.stitchPose ? [this.stitchWrist(-1), this.stitchWrist(1)]
         : this.castKind === 'lantern' ? [this.lanternWrist(-1, now), this.lanternWrist(1, now)] : undefined,
     });
@@ -1127,25 +1155,7 @@ class PuppetStageScene extends Phaser.Scene {
 
     // 繪製五行大招五芒星節點與「百絲縛魂」紫金絲繭
     if (this.ultActive) this.drawUltimateNodes(now);
-    if (this.silkLeadUntil > now) {
-      const build = 1 - (this.silkLeadUntil - now) / silkBindTiming.windupMs;
-      for (const [index, node] of silkBindLayout.entries()) {
-        const hand = this.stitchHand(index === 0 ? -1 : 1);
-        this.fxFront.lineStyle(2 + build * 3, 0xdbaaff, build * 0.88).lineBetween(hand.x, hand.y,
-          Phaser.Math.Linear(hand.x, node.x, build), Phaser.Math.Linear(hand.y, node.y, build));
-      }
-    }
-    if (this.silkCocoons.length > 0) {
-      const leftSec = Math.max(0, (this.silkBindEndReal - this.battleElapsed) / 1000);
-      for (const c of this.silkCocoons) {
-        if (c.hp <= 0) continue;
-        const pulse = 32 + Math.sin(realMs * 0.014) * 4;
-        this.fxFront.fillStyle(0x4c1d95, 0.72).fillCircle(c.x, c.y, pulse);
-        this.fxFront.lineStyle(3, 0xfacc15, 0.95).strokeCircle(c.x, c.y, pulse + 5);
-        this.fxFront.lineStyle(2, 0xc084fc, 0.8).lineBetween(this.bossCenterX, this.bossCenterY - 40, c.x, c.y);
-      }
-      this.showAttackCue(`百絲縛魂 · 剩餘 ${leftSec.toFixed(1)} 秒，點破紫金絲繭！`, now, 120);
-    }
+    this.drawSilkBind(now);
 
     drawFlyingTalismans(this.fxFront, this.talismans, now);
     drawElementalBursts(this.fxFront, this.bursts, now);
@@ -1496,7 +1506,7 @@ class PuppetStageScene extends Phaser.Scene {
       this.castAnimStart = now;
       this.silkLeadUntil = now + silkBindTiming.windupMs;
       this.castAnimUntil = this.silkLeadUntil;
-      this.audio.playStitchCue('pull');
+      this.audio.playSilkCue('gather');
       this.showAttackCue('百絲縛魂 · 絲線正在收攏', now, silkBindTiming.windupMs);
       return;
     }
@@ -2036,23 +2046,62 @@ class PuppetStageScene extends Phaser.Scene {
     }
   }
 
+  private drawSilkBind(now: number) {
+    const leading = this.silkLeadUntil > now;
+    if (!leading && !this.silkCocoons.length) return;
+    const growth = leading
+      ? Phaser.Math.SmoothStep(now - this.castAnimStart, 130, silkBindTiming.windupMs)
+      : 1;
+    const remaining = Phaser.Math.Clamp((this.silkBindEndReal - this.battleElapsed) / silkBindTiming.counterRealMs, 0, 1);
+    const nodes = leading ? silkBindLayout.map((point) => ({ ...point, hp: 2 })) : this.silkCocoons;
+
+    for (const [index, node] of nodes.entries()) {
+      if (node.hp <= 0) continue;
+      const hand = this.silkHand(index === 0 ? -1 : 1);
+      const x = Phaser.Math.Linear(hand.x, node.x, growth);
+      const y = Phaser.Math.Linear(hand.y, node.y, growth);
+      this.fxFront.lineStyle(2, 0x9f659e, growth * 0.65).lineBetween(hand.x, hand.y, x, y);
+      if (leading) continue;
+
+      this.fxFront.fillStyle(0x35152e, 0.92).fillEllipse(x, y, 55, 70);
+      this.fxFront.lineStyle(2, 0xe6ad81, 0.95).strokeEllipse(x, y, 55, 70);
+      for (const offset of [-16, -5, 7, 17]) {
+        this.fxFront.lineStyle(2, 0xbf7cae, 0.8).lineBetween(x - 21, y + offset, x + 21, y + offset - 8);
+      }
+      this.fxFront.fillStyle(0xffd995, 1).fillCircle(x, y + 3, 5);
+      if (node.hp === 2) this.fxFront.fillCircle(x, y - 11, 4);
+
+      this.fxFront.fillStyle(0x1f1024, 0.95).fillRoundedRect(x - 25, y + 42, 50, 5, 2);
+      this.fxFront.fillStyle(remaining < 0.28 ? 0xfb7066 : 0xf1bb7b, 1)
+        .fillRect(x - 24, y + 43, 48 * remaining, 3);
+    }
+  }
+
   private finishSilkBind(now: number) {
-    const remaining = this.silkCocoons.filter((c) => c.hp > 0).length;
+    this.silkRelease = { at: now, strain: this.silkStrain() };
+    const remaining = this.silkCocoons.filter((c) => c.hp > 0);
     this.silkCocoons = [];
     this.silkBindEndReal = 0;
     this.audio.duckScore(1);
     this.nextAttackAt = now + puppetAttackTiming.recoveryMs[2];
-    if (remaining === 0) {
+    if (remaining.length === 0) {
+      this.audio.playSilkCue('unravel');
       this.stats.binds++;
       this.boss.staggerUntil = now + 2400;
       this.bossRecoilAt = now;
       this.sfx.play('interrupt');
+      this.showAttackCue('絲繭全破 · 攻擊紙心', now, 2400);
       this.dom.stance.textContent = '百絲縛魂全破！花娘陷入短暫硬直！';
     } else {
-      const dmg = remaining * silkBindTiming.missDamage;
+      this.audio.playSilkCue('lash');
+      const dmg = remaining.length * silkBindTiming.missDamage;
       this.playerHp = Math.max(0, this.playerHp - dmg);
       this.stats.hits++;
       this.cameras.main.shake(180, 0.011);
+      for (const node of remaining) {
+        this.paperImpact(node.x, node.y, 'body', now);
+      }
+      this.showAttackCue(`絲繭收緊 · 剩餘 ${remaining.length} 繭`, now, 700);
       this.feedback.number(W / 2, H * 0.48, dmg, 'player', now);
       if (this.playerHp <= 0) this.showEnd(false);
     }
