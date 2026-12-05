@@ -89,7 +89,7 @@ export class SurvivorScene extends Phaser.Scene {
     const urlTheme = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('stage') === 'puppet'
       ? 'puppet' : 'bride';
     this.theme = data?.theme ?? urlTheme;
-    this.lineButton.label = this.theme === 'puppet' ? '切斷紫絲' : '斷開紅線';
+    this.lineButton.label = this.theme === 'puppet' ? '鎖定線軸' : '斷開紅線';
     this.exited = false;
   }
 
@@ -181,7 +181,9 @@ export class SurvivorScene extends Phaser.Scene {
     this.knotHitAt = room.knots.map(() => -10000);
     this.lockedUntil = 0;
     this.result = undefined;
-    this.floatText = this.entry ? { text: '被拖入陰界——斬斷三個紅線結，從門口逃出！', at: 0 } : undefined;
+    const intro = this.theme === 'puppet' ? '紙紮絲獄 · 擊破三顆線軸，再走向出口'
+      : '被拖入陰界——斬斷三個紅線結，從門口逃出！';
+    this.floatText = this.entry ? { text: intro, at: 0 } : undefined;
     this.stick = undefined;
     this.nextFire = 400;
     for (let i = 0; i < T.startZombies; i++) this.spawn(i * 220);
@@ -333,7 +335,12 @@ export class SurvivorScene extends Phaser.Scene {
       if (this.knots[t.index] === 0) {
         const left = this.knots.filter((hp) => hp > 0).length;
         this.rings.push({ x: at.x, y: at.y, at: this.now + 80, color: 0xffffff });
-        this.floatText = { text: left ? `斷了一結（還剩 ${left} 結）——有東西來了！` : '紅線全斷！出口開啟', at: this.now };
+        if (this.theme === 'puppet') {
+          this.hp = Math.min(this.maxHp, this.hp + 10);
+          this.floatText = { text: left ? `線軸已破 · 還有 ${left} 顆` : '三軸皆斷 · 出口開啟', at: this.now };
+        } else {
+          this.floatText = { text: left ? `斷了一結（還剩 ${left} 結）——有東西來了！` : '紅線全斷！出口開啟', at: this.now };
+        }
         this.ambush(t.index);
       }
       return;
@@ -439,9 +446,20 @@ export class SurvivorScene extends Phaser.Scene {
       }
       g.strokePath();
       g.fillStyle(0x000000, 0.35).fillEllipse(k.x, k.y + 2, 34, 12);
-      g.fillStyle(outerKnot, 1).fillCircle(ball.x, ball.y, 17);
-      g.fillStyle(lineColor, 1).fillCircle(ball.x, ball.y, 11);
-      g.lineStyle(2, rimColor, 0.9).strokeCircle(ball.x, ball.y, 17);
+      if (isPuppet) {
+        g.fillStyle(outerKnot, 1).fillRect(ball.x - 11, ball.y - 13, 22, 26);
+        g.fillStyle(lineColor, 1).fillRect(ball.x - 8, ball.y - 10, 16, 20);
+        g.lineStyle(2, rimColor, 0.85);
+        for (let row = -7; row <= 8; row += 5) {
+          g.lineBetween(ball.x - 8, ball.y + row, ball.x + 8, ball.y + row - 4);
+        }
+        g.fillStyle(rimColor, 1).fillRect(ball.x - 16, ball.y - 16, 32, 5)
+          .fillRect(ball.x - 16, ball.y + 11, 32, 5);
+      } else {
+        g.fillStyle(outerKnot, 1).fillCircle(ball.x, ball.y, 17);
+        g.fillStyle(lineColor, 1).fillCircle(ball.x, ball.y, 11);
+        g.lineStyle(2, rimColor, 0.9).strokeCircle(ball.x, ball.y, 17);
+      }
       for (let p = 0; p < T.knotHp; p++) {
         g.fillStyle(p < this.knots[i] ? (isPuppet ? 0xfacc15 : 0xff6b5b) : 0x3a1414, 1).fillRect(ball.x - 19 + p * 10, ball.y - 32, 8, 5);
       }
@@ -536,7 +554,7 @@ export class SurvivorScene extends Phaser.Scene {
     this.texts.hp.setText(`氣血 ${this.hp}　受擊 ${this.hits}`);
     // [舊代碼備查 2026-12-04] `牽魂紅線 ${this.lineHp} / ${T.lineHp}`
     const knotsLeft = this.knots.filter((hp) => hp > 0).length;
-    this.texts.line.setText(knotsLeft ? `紅線結 ${knotsLeft} / ${room.knots.length}` : '出口開啟');
+    this.texts.line.setText(knotsLeft ? `${this.theme === 'puppet' ? '紫金線軸' : '紅線結'} ${knotsLeft} / ${room.knots.length}` : '出口開啟');
     const chip = this.modeChip.box;
     this.texts.mode.setVisible(!this.entry);
     if (!this.entry) ui.fillStyle(0x101817, 0.9).fillRoundedRect(chip.x, chip.y, chip.width, chip.height, 8);
@@ -547,7 +565,9 @@ export class SurvivorScene extends Phaser.Scene {
     const near = !this.result && nearestKnot(this.player, this.knots, T.lineButtonRange) !== undefined;
     const attacking = pickTarget(this.player, this.zombies, this.knots, this.mode, this.now, this.lockedUntil)?.kind === 'knot';
     this.texts.hint.setVisible(near).setPosition(this.player.x, this.player.y - 82)
-      .setText(attacking ? '斷開紅線中…' : this.mode === 'button' ? '按「斷開紅線」' : '再靠近紅線結');
+      .setText(this.theme === 'puppet'
+        ? (attacking ? '擊破線軸中…' : this.mode === 'button' ? '按「鎖定線軸」' : '再靠近線軸')
+        : (attacking ? '斷開紅線中…' : this.mode === 'button' ? '按「斷開紅線」' : '再靠近紅線結'));
 
     const showButton = this.lineButtonVisible();
     this.texts.button.setVisible(showButton);
@@ -578,7 +598,7 @@ export class SurvivorScene extends Phaser.Scene {
       if (this.entry) {
         this.texts.result.setVisible(true).setText(this.result.win
           ? `走出陰界！
-氣血 ${Math.ceil(this.hp)} · 回到喜堂…`
+氣血 ${Math.ceil(this.hp)} · 回到${this.theme === 'puppet' ? '紙紮坊' : '喜堂'}…`
           : '魂魄被留在陰界……');
         return;
       }

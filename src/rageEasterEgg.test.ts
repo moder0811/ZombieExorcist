@@ -1,9 +1,19 @@
 // EN-01 惹怒計數、彈簧晃動與百鬼迎親時間軸的測試（docs/討論紀錄/20261204_0030_EN-01_胸部惹怒與百鬼迎親.md 第三節）。
 import { describe, expect, it } from 'vitest';
 import {
-  chestZones, createJiggle, createRageMeter, inChest, paradeCounterGameMs, paradeCrash, paradeCrashFrame, paradeHitRadius, paradeLayout, paradeLead,
+  brideParadeLayout, chestZones, createJiggle, createRageMeter, inChest, paradeCounterGameMs, paradeCrash, paradeCrashFrame, paradeHitRadius, paradeLayout, paradeLead,
   paradeArrivalMs, paradeFlight, paradeNearZ, paradeSchedule, paradeStage, paradeTargetAt, paradeTiming, rageTuning,
 } from './rageEasterEgg';
+
+it('brings all four wedding parade targets into the central interception area', () => {
+  brideParadeLayout.forEach((_, index) => {
+    const target = paradeTargetAt(index, 'counter', 1, 0, brideParadeLayout);
+    expect(target.x).toBeGreaterThan(490);
+    expect(target.x).toBeLessThan(790);
+    expect(target.y).toBeGreaterThan(300);
+    expect(target.y).toBeLessThan(420);
+  });
+});
 
 /** 每 185 ms 打一下（火符射速），回傳每下的結果。 */
 const spam = (meter: ReturnType<typeof createRageMeter>, n: number, phase = 1, start = 0, coreExposed = false) =>

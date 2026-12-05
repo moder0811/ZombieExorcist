@@ -1,4 +1,5 @@
 import { isGameMuted, saveGameMuted } from '../gamePreferences';
+import { SurvivorScene, type SurvivorEntry } from '../survivor/SurvivorScene';
 // 《紙偶夜行：紙紮花娘》完整戰鬥主控台（對齊鬼新娘規格：HTML HUD 血條、底部觸控／鍵盤按鈕、Live Mesh 骨架動畫、五行五芒星大招與四種招式）。
 import '../style.css';
 import Phaser from 'phaser';
@@ -144,7 +145,9 @@ class PuppetStageScene extends Phaser.Scene {
   private readonly inputState = new PlayerInput();
 
   private difficulty: DifficultyMode = 'novice';
-  private stageState: 'title' | 'battle' | 'paused' | 'victory' | 'defeat' = 'title';
+  private stageState: 'title' | 'battle' | 'paused' | 'victory' | 'defeat' | 'nether' = 'title';
+  private curseUsed = false;
+  private curse?: { endsAt: number; hitsLeft: number };
   private boss: PuppetBossState = createPuppetBoss();
   private ward: Ward = createWard();
   private playerHp = 250;
@@ -537,6 +540,8 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private startBattle(mode: DifficultyMode) {
+    this.curseUsed = false;
+    this.curse = undefined;
     this.difficulty = mode;
     this.stageState = 'battle';
     this.boss = createPuppetBoss();
@@ -676,6 +681,7 @@ class PuppetStageScene extends Phaser.Scene {
 
   /** 發動「五行五芒星大陣」（[E] 鍵或螢幕按鈕）：消耗 80 咒力，進入慢動作一筆劃結印！ */
   private tryStartUltimate() {
+    if (this.curse) return;
     if (this.lastClock < this.turnUntil || this.silkLeadUntil > 0 || this.silkCocoons.length > 0 || this.parade) return;
     const def = ULTIMATE_REGISTRY.five_elements_star;
     if (this.ultActive || this.spirit < def.spiritCost) return;
@@ -758,6 +764,10 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private resolveAim(x: number, y: number): { target: AimTarget; threadId?: PuppetThread['id'] } {
+    if (this.curse) {
+      const core = this.corePoint();
+      return { target: Math.hypot(x - core.x, y - core.y) <= 45 ? 'core' : 'none' };
+    }
     if (this.parade) return { target: this.parade.units.some((unit, i) => unit.hp > 0 && this.onParadeTarget(i, x, y)) ? 'parade' : 'none' };
     for (const c of this.silkCocoons) {
       if (c.hp > 0 && Math.hypot(x - c.x, y - c.y) <= 46) return { target: 'ribbon' };
@@ -1154,8 +1164,13 @@ class PuppetStageScene extends Phaser.Scene {
     }
     if (this.stageState !== 'battle') return;
 
-    if (!inHitStop && !this.ultActive && now >= this.boss.staggerUntil && !this.sweep && !this.parade && this.silkLeadUntil === 0 && this.silkCocoons.length === 0 && this.stitchNets.length === 0 && now >= this.nextAttackAt && this.reflects.length === 0) {
-      if (this.paradeQueued) this.startParade(now);
+    if (this.curse && now >= this.curse.endsAt) {
+      this.enterSilkPrison();
+      return;
+    }
+    if (!inHitStop && !this.curse && !this.ultActive && now >= this.boss.staggerUntil && !this.sweep && !this.parade && this.silkLeadUntil === 0 && this.silkCocoons.length === 0 && this.stitchNets.length === 0 && now >= this.nextAttackAt && this.reflects.length === 0) {
+      if (!this.curseUsed && this.boss.phase === 2 && this.boss.hp <= this.boss.maxHp * 0.3 && this.projectiles.length === 0) this.startCurse(now);
+      else if (this.paradeQueued) this.startParade(now);
       else this.startAttack(now);
     }
 
@@ -1181,7 +1196,9 @@ class PuppetStageScene extends Phaser.Scene {
     }
 
     // 繪製胸口魂印
-    if (this.isCoreOpen()) {
+    if (this.curse) {
+      drawSoulSeal(this.fxFront, this.corePoint(), now, this.curse.endsAt, 3000, this.coreHitAt);
+    } else if (this.isCoreOpen()) {
       drawSoulSeal(this.fxFront, this.corePoint(), now, this.boss.staggerUntil, puppetTuning.staggerMs, this.coreHitAt);
     }
 
@@ -1337,6 +1354,21 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private resolveShotImpact(x: number, y: number, element: TalismanElement, now: number) {
+    if (this.curse) {
+      const core = this.corePoint();
+      if (now >= this.curse.endsAt || Math.hypot(x - core.x, y - core.y) > 45) return;
+      this.coreHitAt = now;
+      this.sfx.play('coreHit');
+      if (--this.curse.hitsLeft > 0) {
+        this.showAttackCue(`終極縛魂咒 · 還需 ${this.curse.hitsLeft} 符破印`, now, this.curse.endsAt - now);
+      } else {
+        this.curse = undefined;
+        this.boss.staggerUntil = this.nextAttackAt = now + 1800;
+        this.sfx.play('interrupt');
+        this.showAttackCue('終極縛魂咒打斷 · 紙心露出', now, 1800);
+      }
+      return;
+    }
     if (now < this.turnUntil) return;
     if (this.parade) {
       const index = this.parade.units.findIndex((unit, i) => unit.hp > 0 && this.onParadeTarget(i, x, y));
@@ -1431,7 +1463,7 @@ class PuppetStageScene extends Phaser.Scene {
     if (fanService) {
       const u = 0.5 + (x - this.bossCenterX) / bossArt.width;
       const v = 0.5 + (y - this.bossCenterY) / bossArt.height;
-      if (inPuppetChest(u, v, this.boss.phase)) {
+      if (inPuppetChest(u, v, 2)) {
         retort = aim.target === 'body';
         this.jiggle.impulse((x < this.bossCenterX ? 1 : -1) * 115, -210);
         if (this.rageMeter.hit(now, this.boss.phase, this.isCoreOpen()) === 'trigger') this.paradeQueued = true;
@@ -1515,6 +1547,46 @@ class PuppetStageScene extends Phaser.Scene {
       this.audio.stopVoice();
       this.audio.speak('線斷了，才好教你看看，誰才是做紙偶的人。');
     }
+  }
+
+  private startCurse(now: number) {
+    this.curseUsed = true;
+    this.curse = { endsAt: now + 3000, hitsLeft: 6 };
+    this.audio.stopVoice();
+    this.audio.playSilkCue('gather');
+    this.showAttackCue('終極縛魂咒 · 六符破印', now, 3000);
+  }
+
+  private enterSilkPrison() {
+    this.curse = undefined;
+    this.stageState = 'nether';
+    this.inputState.reset();
+    this.setFightVisible(false);
+    this.dom.panel.hidden = true;
+    document.body.classList.add('in-nether');
+    this.audio.stopVoice();
+    this.audio.pause();
+    const entry: SurvivorEntry = {
+      hp: this.playerHp,
+      maxHp: this.maxPlayerHp,
+      theme: 'puppet',
+      onExit: ({ win, hp }) => {
+        this.scene.resume();
+        document.body.classList.remove('in-nether');
+        this.playerHp = hp;
+        this.audio.resume();
+        if (!win) {
+          this.showEnd(false);
+          return;
+        }
+        this.stageState = 'battle';
+        this.setFightVisible(true);
+        this.nextAttackAt = this.lastClock + 1200;
+        this.showAttackCue('三軸皆斷 · 重返紙紮坊', this.lastClock, 1200);
+      },
+    };
+    this.scene.launch('survivor', entry);
+    this.scene.pause();
   }
 
   private startAttack(now: number) {
@@ -2202,6 +2274,6 @@ const game = new Phaser.Game({
   height: H,
   transparent: true,
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  scene: [PuppetStageScene],
+  scene: [PuppetStageScene, SurvivorScene],
 });
 setupLayout(game);

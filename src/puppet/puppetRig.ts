@@ -115,6 +115,9 @@ export class PuppetLiveRig {
 
     const t = state.now / 1000;
     const sway = Math.sin(t * 1.45);
+    const chest = puppetChestZones[2];
+    const jx = Phaser.Math.Clamp(state.jiggle?.x ?? 0, -4, 4);
+    const jy = Phaser.Math.Clamp(state.jiggle?.y ?? 0, -5, 5);
 
     for (const item of this.bound) {
       const dxCenter = item.u - 0.5;
@@ -126,18 +129,27 @@ export class PuppetLiveRig {
       let ox = item.bx;
       let oy = item.by;
 
-      // 施法抬袖／雙臂展開
-      oy += sleeveFactor * state.castIntensity * 54;
-      ox += Math.sign(dxCenter) * sleeveFactor * state.castIntensity * 22;
+      // 保留胸衣與胸口輪廓，只把施法位移傳給外側的手臂與袖布。
+      const torsoDistance = Math.hypot((item.u - chest.center.u) / 0.2, (item.v - 0.29) / 0.16);
+      const armMask = Phaser.Math.SmoothStep(torsoDistance, 0.82, 1.25);
+      oy += sleeveFactor * state.castIntensity * 54 * armMask;
+      ox += Math.sign(dxCenter) * sleeveFactor * state.castIntensity * 22 * armMask;
       if (state.wrists) {
         const px = (item.u - 0.5) * puppetFraming.width;
         const py = (item.v - 0.5) * puppetFraming.height;
+        let weightedX = 0;
+        let weightedY = 0;
+        let totalWeight = 0;
         for (const wrist of state.wrists) {
           const distance = Math.hypot(px - wrist.x, py - wrist.y);
           const weight = Math.max(0, 1 - distance / (wrist.radius ?? 78)) ** 2;
-          ox += wrist.dx * weight * this.texW / puppetFraming.width;
-          oy -= wrist.dy * weight * this.texH / puppetFraming.height;
+          weightedX += wrist.dx * weight;
+          weightedY += wrist.dy * weight;
+          totalWeight += weight;
         }
+        const blend = armMask / Math.max(1, totalWeight);
+        ox += weightedX * blend * this.texW / puppetFraming.width;
+        oy -= weightedY * blend * this.texH / puppetFraming.height;
       }
 
       // 失衡垂頭
@@ -145,18 +157,15 @@ export class PuppetLiveRig {
         oy -= (0.3 - item.v) * 42;
       }
 
-      // 胸部飽滿度（二階更突出）與受擊彈簧晃動（比照 liveBrideRig.ts jiggleOffset）
-      const chest = puppetChestZones[state.phase];
-      const jx = state.jiggle?.x ?? 0;
-      const jy = state.jiggle?.y ?? 0;
+      // 立繪本身定義胸型，網格只加入小幅受擊回彈。
       chest.sides.forEach((c, side) => {
         const du = item.u - c.u;
         const dv = item.v - c.v;
         const d2 = (du * du + dv * dv) / (chest.radius * chest.radius);
         if (d2 >= 1) return;
         const w = (1 - d2) ** 2 * (side === 0 ? 1 : 0.88);
-        ox += (jx * this.texW / 512 + du * this.texW * chest.fullness) * w;
-        oy -= (jy * this.texH / 768 + dv * this.texH * chest.fullness) * w;
+        ox += jx * this.texW / 512 * w;
+        oy -= jy * this.texH / 768 * w;
       });
 
       // 飄帶與裙襬擺動

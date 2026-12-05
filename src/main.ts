@@ -17,7 +17,7 @@ import {
 } from './bellStrike';
 import { LiveBrideRig, liveCastActive, liveBellAnchor } from './liveBrideRig';
 import {
-  createJiggle, createRageMeter, fanService, inChest, paradeCrash, paradeCrashFrame, paradeFlight, paradeHitRadius, paradeLayout, paradeStage,
+  brideParadeLayout as paradeLayout, createJiggle, createRageMeter, fanService, inChest, paradeCrash, paradeCrashFrame, paradeFlight, paradeHitRadius, paradeStage,
   paradeTargetAt, paradeTiming,
 } from './rageEasterEgg';
 import { createWard, isBroken, stepWard } from './ward';
@@ -711,7 +711,7 @@ class NightWatch extends Phaser.Scene {
   private paradeTarget(i: number) {
     const now = this.paradeNow();
     if (!now || this.paradeDown[i]) return undefined;
-    const t = paradeTargetAt(i, now.stage, now.progress, this.timeMs);
+    const t = paradeTargetAt(i, now.stage, now.progress, this.timeMs, paradeLayout);
     return t.visible ? t : undefined;
   }
 
@@ -1266,7 +1266,7 @@ class NightWatch extends Phaser.Scene {
    */
   private paradeCrashIn(i: number) {
     this.paradeDown[i] = true;
-    this.paradeCrashes.push({ i, ...paradeTargetAt(i, 'counter', 1, this.timeMs), at: this.realMs, applied: false });
+    this.paradeCrashes.push({ i, ...paradeTargetAt(i, 'counter', 1, this.timeMs, paradeLayout), at: this.realMs, applied: false });
   }
 
   /** 一個漏網目標撞到鏡頭：扣 paradeTiming.missDamage，紅閃＋震動。受擊次數整招只算一次。 */

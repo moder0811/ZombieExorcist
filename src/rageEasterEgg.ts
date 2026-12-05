@@ -182,13 +182,20 @@ export const paradeLayout: { kind: ParadeKind; from: Point; to: Point }[] = [
   { kind: 'palanquin', from: { x: -40, y: 480 }, to: { x: 400, y: 520 } },
 ];
 
+export const brideParadeLayout: typeof paradeLayout = [
+  { kind: 'servant', from: { x: -40, y: 172 }, to: { x: 510, y: 320 } },
+  { kind: 'palanquin', from: { x: 1320, y: 150 }, to: { x: 765, y: 307 } },
+  { kind: 'servant', from: { x: 1320, y: 420 }, to: { x: 750, y: 385 } },
+  { kind: 'palanquin', from: { x: -40, y: 430 }, to: { x: 520, y: 402 } },
+];
+
 /**
  * 某個目標在某一刻的位置與顯示大小（px）。
  * 召喚段：從畫面外滑到起點內側、很小；子彈時間：沿直線飛向終點，大小依「近大遠小」1/z 放大。
  * @param i 第幾個目標，用來錯開時間，避免六個同時抵達。
  */
-export function paradeTargetAt(i: number, stage: ParadeStage, progress: number, now: number) {
-  const { from, to } = paradeLayout[i];
+export function paradeTargetAt(i: number, stage: ParadeStage, progress: number, now: number, layout = paradeLayout) {
+  const { from, to } = layout[i];
   const sway = Math.sin(now / 1000 * 3 + i * 1.7) * 10;
   if (stage === 'roar') return { x: from.x, y: from.y, size: 0, visible: false };
   const inner = { x: from.x + (640 - from.x) * 0.12, y: from.y + (360 - from.y) * 0.12 };
