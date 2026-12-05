@@ -76,9 +76,11 @@ describe('紙紮花娘出招節奏', () => {
   it('兩張網依手勢分開擲出，紙獅在兩側面具之後抵達', () => {
     expect(stitchReleaseAt(false) - stitchReleaseAt(true)).toBe(145);
     expect(workshopParadePoint(2, workshopParade.units[2].start - 1)).toBeUndefined();
-    expect(workshopParadePoint(0, 2210)?.arrived).toBe(true);
-    expect(workshopParadePoint(2, 2210)?.arrived).toBe(false);
-    expect(workshopParadePoint(2, 3720)?.arrived).toBe(true);
+    expect(workshopParadePoint(0, 2849)?.arrived).toBe(false);
+    expect(workshopParadePoint(0, 2850)?.arrived).toBe(true);
+    expect(workshopParadePoint(1, 2850)?.arrived).toBe(false);
+    expect(workshopParadePoint(2, 3830)?.arrived).toBe(false);
+    expect(workshopParadePoint(2, 5030)?.arrived).toBe(true);
   });
 
   it('肩線先拉肩再掃出，從實際斷線幀接卸力', () => {

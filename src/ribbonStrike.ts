@@ -70,12 +70,6 @@ export function cuffAt(start: Point, stage: RibbonStage, progress: number, now: 
   };
 }
 
-/** 弱點圈的位置：在袖口內側緩慢繞圈，讓玩家要跟著瞄，不是定點按就好。 */
-export function weakPointAt(cuff: Cuff, now: number): Point {
-  const t = now / 1000;
-  return { x: cuff.x + Math.cos(t * 5.2) * cuff.r * 0.28, y: cuff.y + Math.sin(t * 4.1) * cuff.r * 0.2 };
-}
-
 /** 紅袖反擊圈與命中半徑一起放大，從盤據在遠處到貼近鏡頭。 */
 export function ribbonHitRadius(progress: number, touch: boolean) {
   return (touch ? 66 : 50) * (1 + 0.55 * progress);
@@ -201,7 +195,7 @@ function drawRibbonBand(fx: Phaser.GameObjects.Graphics, start: Point, cuff: Cuf
   const segments = 24;
   const tail = 0.12;
   // 綢頭只略過袖口中心，避免沿曲線甩離畫面中央。
-  const tip = 1.025;
+  const tip = 1;
   const t = now / 1000;
   const headW = cuff.r * ribbonHeadScale;
   // 控制點放在肩膀與綢頭的右上方，綢頭越接近中央、弧越完整。x 夾在 1180 內，不甩出畫面。
@@ -221,7 +215,7 @@ function drawRibbonBand(fx: Phaser.GameObjects.Graphics, start: Point, cuff: Cuf
     const taper = 0.12 + 0.88 * Math.sin(ratio * Math.PI * 0.53);
     const w = (6 + (headW - 6) * Math.min(1, k)) * taper;
     // 保留布身的波浪，收住綢頭的擺幅，讓末端留在中央附近。
-    const flutter = Math.sin(ratio * Math.PI * 3 - t * 6) * 55 * Math.min(1, cuff.r / 225) * ratio * (1 - 0.72 * ratio ** 4);
+    const flutter = Math.sin(ratio * Math.PI * 3 - t * 6) * 55 * Math.min(1, cuff.r / 225) * ratio * (1 - ratio ** 4);
     const c = Math.cos(angle);
     const s = Math.sin(angle);
     return { x: p.x + c * flutter, y: p.y + s * flutter, u: c * w, v: s * w };

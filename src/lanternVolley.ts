@@ -66,7 +66,7 @@ export function createLanternVolley(x: number, y: number, phase: Phase, now: num
  * startProgress 是大燈被射中時的飛行進度，小燈從那個大小接著放大，畫面上不會突然縮一截。
  * side：−1 往左散、+1 往右散。
  */
-export type Shard = { orb: Orb; startProgress: number; side: -1 | 1 };
+export type Shard = { orb: Orb; startProgress: number; side: -1 | 1; splitLane?: number };
 
 /**
  * 射中大紅燈時產生兩盞小燈。
@@ -75,11 +75,12 @@ export type Shard = { orb: Orb; startProgress: number; side: -1 | 1 };
 export function splitLantern(hit: { x: number; y: number }, progress: number, phase: Phase, now: number, width: number): Shard[] {
   return ([-1, 1] as const).map((side, k) => ({
     side,
+    splitLane: phase === 2 ? (k === 0 ? 0.43 : 0.74) : undefined,
     startProgress: Math.min(0.85, Math.max(0, progress)),
     orb: {
       x: hit.x, y: hit.y, fromX: hit.x, fromY: hit.y, born: now,
       duration: lanternTuning.shardFlightMs[phase] + k * lanternTuning.shardStaggerMs,
-      toX: width / 2 + side * 90,
+      toX: phase === 2 ? width * (k === 0 ? 0.32 : 0.39) : width / 2 + side * 90,
     },
   }));
 }
@@ -102,8 +103,15 @@ export function shardRadius(shard: Shard, now: number) {
 export function shardPath(shard: Shard, local: number, height: number) {
   const { orb } = shard;
   const toX = orb.toX ?? orb.fromX;
-  const toY = height * 0.66;
+  const toY = height * (shard.splitLane ?? 0.66);
   const d = 0.55 * local + 0.45 * local ** 2;
+  if (shard.splitLane !== undefined) {
+    const clear = Math.sin(Math.PI * local) * Math.sqrt(local);
+    return {
+      x: orb.fromX + (toX - orb.fromX) * Math.sqrt(d) - 90 * clear,
+      y: orb.fromY + (toY - orb.fromY) * d + shard.side * 105 * clear,
+    };
+  }
   return {
     x: orb.fromX + (toX - orb.fromX) * d + shard.side * lanternTuning.shardSpread * Math.sin(Math.PI * local),
     y: orb.fromY + (toY - orb.fromY) * d - 30 * Math.sin(Math.PI * local),

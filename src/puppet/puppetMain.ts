@@ -5,13 +5,14 @@ import '../style.css';
 import Phaser from 'phaser';
 import { createCandleFlicker, ensureGlowTexture, lanternSpots, type CandleFlicker } from '../candleLight';
 import { drawCombatSight, type AimTarget } from '../combatSight';
+import { drawRedVignette, drawWeakPoint } from '../ribbonStrike';
 import { combatArt, combatSwordPose, combatThrowOrigin, combatThrowPose } from '../combatForeground';
 import { guardQuality, guardStop, perfectGuardMs } from '../guardContact';
 import { HitFeedback } from '../hitFeedback';
 import { enterFullscreenLandscape, setupLayout } from '../layout';
 import { resolvePlayerHit } from '../playerHit';
 import { PlayerInput } from '../playerInput';
-import { createJiggle, createRageMeter, fanService } from '../rageEasterEgg';
+import { createJiggle, createRageMeter, fanService, paradeHitRadius } from '../rageEasterEgg';
 import { healPlayer, healTuning, inEllipse, type DifficultyMode } from '../rules';
 import { Sfx } from '../sfx';
 import { drawSoulSeal } from '../soulSealFx';
@@ -789,6 +790,10 @@ class PuppetStageScene extends Phaser.Scene {
       }
     }
     if (this.boss.phase === 1) {
+      const sweep = this.sweepCounter();
+      if (sweep && Math.hypot(x - sweep.point.x, y - sweep.point.y) <= sweep.radius) {
+        return { target: 'ribbon', threadId: sweep.thread.id };
+      }
       for (const t of this.boss.threads) {
         if (t.hp <= 0) continue;
         const b = this.threadBottomPos(t);
@@ -1059,8 +1064,11 @@ class PuppetStageScene extends Phaser.Scene {
     const realMs = performance.now();
     const inHitStop = realMs < this.hitStopUntil;
     const inSilkBind = this.silkCocoons.length > 0 && this.battleElapsed < this.silkBindEndReal;
+    const inParadeCounter = this.parade && this.battleElapsed - this.parade.at >= workshopParade.counterAt;
+    const inSweepFlight = this.sweep && this.lastClock - this.sweep.born >= puppetSweepTiming.formMs;
     const scale = this.ultActive ? ULTIMATE_REGISTRY.five_elements_star.bulletTimeScale
-      : inSilkBind ? silkBindTiming.slowFactor : this.parade ? 0.35 : 1;
+      : inSilkBind ? silkBindTiming.slowFactor : inParadeCounter ? workshopParade.slowFactor
+        : inSweepFlight ? puppetSweepTiming.flightSlowFactor : 1;
     const dt = inHitStop ? 0 : Math.min(50, delta) * scale;
     const now = this.lastClock += dt;
     this.attackCue.setVisible(now < this.attackCueUntil);
@@ -1703,13 +1711,19 @@ class PuppetStageScene extends Phaser.Scene {
   private onParadeTarget(index: number, x: number, y: number) {
     if (!this.parade) return false;
     const point = workshopParadePoint(index, this.battleElapsed - this.parade.at);
-    return !!point && !point.arrived && Math.hypot(x - point.x, y - point.y) <= point.size * 0.41;
+    return !!point && !point.arrived && Math.hypot(x - point.x, y - point.y) <= this.paradeRadius(point.size);
+  }
+
+  private paradeRadius(size: number) {
+    return paradeHitRadius(size, this.dom.play.classList.contains('screen-controls'));
   }
 
   private updateParade(now: number) {
     const parade = this.parade;
     if (!parade) return;
     const elapsed = this.battleElapsed - parade.at;
+    if (elapsed >= workshopParade.counterAt) drawRedVignette(this.fxBack, 0.72, W, H);
+    let nextImpact = Infinity;
     for (const [index, unit] of parade.units.entries()) {
       if (unit.hp <= 0) continue;
       const point = workshopParadePoint(index, elapsed);
@@ -1724,9 +1738,16 @@ class PuppetStageScene extends Phaser.Scene {
         this.feedback.number(point.x, point.y, workshopParade.missDamage, 'player', now);
         if (this.playerHp <= 0) { this.showEnd(false); return; }
       } else {
+        const spec = workshopParade.units[index];
+        nextImpact = Math.min(nextImpact, spec.start + spec.duration);
         unit.sprite.setVisible(true).setPosition(point.x, point.y).setDisplaySize(point.size, point.size)
           .setRotation(point.rotation).setAlpha(point.alpha);
+        drawWeakPoint(this.sightGfx, point, point.life, spec.hp - unit.hp, spec.hp, this.paradeRadius(point.size));
       }
+    }
+    if (Number.isFinite(nextImpact)) {
+      const left = Math.max(0, nextImpact - elapsed) / 1000;
+      this.showAttackCue(`射落紙偶 · 最近抵達 ${left.toFixed(1)} 秒`, now, 120);
     }
     if (parade.units.every((unit) => unit.hp <= 0)) {
       parade.units.forEach(({ sprite }) => sprite.destroy());
@@ -2141,6 +2162,20 @@ class PuppetStageScene extends Phaser.Scene {
     this.showAttackCue('肩線已斷 · 紙心露出', now, puppetSweepTiming.breakMs);
   }
 
+  private sweepCounter() {
+    const thread = this.boss.threads.find((item) => item.id === this.sweep?.thread);
+    if (!thread || thread.hp <= 0) return;
+    const hand = this.threadBottomPos(thread);
+    return {
+      thread,
+      point: {
+        x: Phaser.Math.Linear(thread.topX, hand.x, 0.76),
+        y: Phaser.Math.Linear(thread.topY, hand.y, 0.76),
+      },
+      radius: this.dom.play.classList.contains('screen-controls') ? 31 : 24,
+    };
+  }
+
   private updateSweep(now: number, realMs: number) {
     const sweep = this.sweep;
     if (!sweep) return;
@@ -2149,6 +2184,17 @@ class PuppetStageScene extends Phaser.Scene {
     if ((!thread || thread.hp <= 0) && elapsed < puppetSweepTiming.impactMs) {
       this.cancelSweep(now);
       return;
+    }
+    const counter = this.sweepCounter();
+    if (counter && elapsed < puppetSweepTiming.impactMs) {
+      const life = 1 - elapsed / puppetSweepTiming.impactMs;
+      const beforeFlight = Math.max(0, puppetSweepTiming.formMs - elapsed);
+      const flightLeft = puppetSweepTiming.impactMs - Math.max(elapsed, puppetSweepTiming.formMs);
+      const seconds = (beforeFlight + flightLeft / puppetSweepTiming.flightSlowFactor) / 1000;
+      const marks = 3;
+      const broken = Math.floor((1 - counter.thread.hp / counter.thread.maxHp) * marks);
+      drawWeakPoint(this.sightGfx, counter.point, life, broken, marks, counter.radius, false);
+      this.showAttackCue(`射斷金肩線或格擋 · ${seconds.toFixed(1)} 秒`, now, 100);
     }
     if (elapsed >= puppetSweepTiming.formMs) {
       if (!sweep.from) {
@@ -2181,25 +2227,37 @@ class PuppetStageScene extends Phaser.Scene {
 
   private drawSweepBlade(from: { x: number; y: number }, side: -1 | 1, elapsed: number) {
     const fly = Math.min(1, (elapsed - puppetSweepTiming.formMs) / (puppetSweepTiming.impactMs - puppetSweepTiming.formMs));
-    const angle = -side * Math.PI / 7;
-    for (let fold = 7; fold >= 0; fold--) {
-      const t = Math.max(0, fly - fold * 0.038);
-      if (t === 0 && fold > 0) continue;
-      const reach = t * t;
-      const x = Phaser.Math.Linear(from.x, W / 2 - side * 205, reach)
-        + side * Math.sin(Math.PI * t) * 135;
-      const y = Phaser.Math.Linear(from.y, H * 0.73, reach) - Math.sin(Math.PI * t) * 34;
-      const length = (24 + t ** 3 * 102) * (1 - fold * 0.056);
-      const width = (6 + t ** 2 * 20) * (1 - fold * 0.07);
-      const dx = Math.cos(angle) * length;
-      const dy = Math.sin(angle) * length;
-      const shade = 1 - fold * 0.07;
-      this.fxFront.fillStyle(0x2e101b, shade)
-        .fillTriangle(x - dx, y - dy + width, x + dx, y + dy, x - dx * 0.38, y - dy * 0.38 - width);
-      this.fxFront.fillStyle(fold % 2 === 0 ? 0x9c3045 : 0xbb4b50, shade)
-        .fillTriangle(x - dx, y - dy + width * 0.24, x + dx, y + dy, x - dx * 0.38, y - dy * 0.38 - width);
-      this.fxFront.fillStyle(0xf1bd89, shade * 0.78)
-        .fillTriangle(x - dx, y - dy + width * 0.24, x + dx, y + dy, x + dx * 0.32, y + dy * 0.32 - 1.5);
+    const near = fly ** 3.5;
+    if (near > 0.12) drawRedVignette(this.fxBack, near * 0.66, W, H);
+    const point = (t: number) => ({
+      x: Phaser.Math.Linear(from.x, W / 2 - side * 108, t ** 2.5) + side * Math.sin(Math.PI * t) * 185,
+      y: Phaser.Math.Linear(from.y, H * 0.65, t ** 2.35) - Math.sin(Math.PI * t) * 75,
+    });
+    const trailStart = Math.max(0, fly - 0.29);
+    const depth = 1 / (1 - 0.86 * fly ** 2.2);
+    for (let i = 0; i < 14; i++) {
+      const ratio = (i + 1) / 14;
+      const a = point(Phaser.Math.Linear(trailStart, fly, i / 14));
+      const b = point(Phaser.Math.Linear(trailStart, fly, ratio));
+      const width = (2 + depth * 2.8) * ratio;
+      this.fxFront.lineStyle(width * 2.4, 0x461325, ratio * 0.56).lineBetween(a.x, a.y, b.x, b.y);
+      this.fxFront.lineStyle(width, 0xd94a5b, ratio * 0.9).lineBetween(a.x, a.y, b.x, b.y);
+      this.fxFront.lineStyle(Math.max(1, width * 0.16), 0xffce9d, ratio * 0.82).lineBetween(a.x, a.y, b.x, b.y);
+    }
+    if (near < 0.07) return;
+    const head = point(fly);
+    const lead = point(Math.max(0, fly - 0.06));
+    const angle = Math.atan2(head.y - lead.y, head.x - lead.x);
+    const length = 22 + 170 * near;
+    const nx = -Math.sin(angle);
+    const ny = Math.cos(angle);
+    for (let strand = -2; strand <= 2; strand++) {
+      const offset = strand * (4 + near * 12);
+      const x = head.x + nx * offset;
+      const y = head.y + ny * offset;
+      const reach = length * (1 - Math.abs(strand) * 0.17);
+      this.fxFront.lineStyle(strand === 0 ? 3.6 : 1.6, strand === 0 ? 0xffd2ad : 0xdc5569, near * 0.92)
+        .lineBetween(x, y, x - Math.cos(angle) * reach, y - Math.sin(angle) * reach);
     }
   }
 

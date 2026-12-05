@@ -56,6 +56,15 @@ describe('分裂小燈', () => {
     expect(lanternTuning.shardDamage * 2).toBe(moveTable.lantern.damage);
   });
 
+  it('二階小紅燈從分裂點出發，分往白燈路線左側的上下落點', () => {
+    const [upper, lower] = splitLantern({ x: 700, y: 400 }, 0.8, 2, 1000, 1280);
+    expect(shardPath(upper, 0, 720)).toEqual({ x: 700, y: 400 });
+    expect(shardPath(lower, 0, 720)).toEqual({ x: 700, y: 400 });
+    expect(shardPath(upper, 0.5, 720).x).toBeLessThan(590);
+    expect(shardPath(lower, 0.5, 720).x).toBeLessThan(590);
+    expect(shardPath(lower, 0.5, 720).y - shardPath(upper, 0.5, 720).y).toBeGreaterThan(150);
+  });
+
   it('剛裂開時大小接著大燈（× 0.6），不會突然縮成最小', () => {
     expect(shardRadius(shards[0], 1000)).toBeCloseTo(lanternRadiusAt(0.4) * 0.6);
     expect(shardRadius(shards[0], 1900)).toBeCloseTo(lanternRadiusAt(1) * 0.6);

@@ -104,10 +104,12 @@ export function puppetLanternTrajectory(progress: number, cyan: boolean, side: -
 
 export const workshopParade = {
   missDamage: 8,
+  counterAt: 850,
+  slowFactor: 0.25,
   units: [
-    { kind: 'mask', hp: 1, start: 480, duration: 1730, fromX: 140, fromY: 182, toX: 462, toY: 374 },
-    { kind: 'mask', hp: 1, start: 1120, duration: 1640, fromX: 1140, fromY: 176, toX: 828, toY: 365 },
-    { kind: 'beast', hp: 2, start: 1860, duration: 1860, fromX: 638, fromY: 378, toX: 644, toY: 473 },
+    { kind: 'mask', hp: 1, start: 850, duration: 2000, fromX: 292, fromY: 240, toX: 511, toY: 330 },
+    { kind: 'mask', hp: 1, start: 1740, duration: 2090, fromX: 988, fromY: 227, toX: 773, toY: 355 },
+    { kind: 'beast', hp: 2, start: 2580, duration: 2450, fromX: 638, fromY: 274, toX: 640, toY: 422 },
   ],
 } as const;
 
@@ -115,21 +117,23 @@ export function workshopParadePoint(index: number, elapsed: number) {
   const unit = workshopParade.units[index];
   if (!unit || elapsed < unit.start) return;
   const t = Math.min(1, (elapsed - unit.start) / unit.duration);
-  const travel = 0.58 * t + 0.42 * t ** 2;
+  const travel = 0.62 * t + 0.38 * t ** 2;
   const beast = unit.kind === 'beast';
   return {
     x: unit.fromX + (unit.toX - unit.fromX) * travel,
     y: unit.fromY + (unit.toY - unit.fromY) * travel - Math.sin(t * Math.PI) * (beast ? 23 : 58),
-    size: (beast ? 60 : 40) + (beast ? 109 : 71) * t ** 1.6,
+    size: (beast ? 62 : 42) / (1 - t * (beast ? 0.73 : 0.70)),
     rotation: beast ? 0 : Math.sin(t * Math.PI * 2) * 0.17,
     alpha: Math.min(1, t * 10),
     arrived: t >= 1,
+    life: 1 - t,
   };
 }
 
 export const puppetSweepTiming = {
   formMs: 600,
   impactMs: 1250,
+  flightSlowFactor: 0.62,
   breakMs: 1800,
   recoveryMs: 950,
   recoilMs: 270,

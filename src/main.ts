@@ -30,7 +30,7 @@ import { drawSoulSeal } from './soulSealFx';
 // [舊代碼備查 2026-12-03] import { drawRibbonStrike, drawRibbonCounter, ribbonCounterPoint, ribbonSlowFactor, rushMs } from './ribbonStrike';
 // 換掉原因：紅綢改版為紅袖逼近，分段與數值移到 bossScript.ribbonTiming，繪製改用下面這組函式。
 import {
-  cuffAt, drawRedVignette, drawRibbonFailFlash, drawRibbonShatter, drawRibbonSleeve, drawWeakPoint, ribbonHeadScale, ribbonHitRadius, ribbonShieldScale, weakPointAt,
+  cuffAt, drawRedVignette, drawRibbonFailFlash, drawRibbonShatter, drawRibbonSleeve, drawWeakPoint, ribbonHeadScale, ribbonHitRadius, ribbonShieldScale,
   type RibbonShatter,
 } from './ribbonStrike';
 import { BattleMusic } from './battleMusic';
@@ -775,7 +775,7 @@ class NightWatch extends Phaser.Scene {
     const now = this.ribbonNow();
     const cuff = this.ribbonCuff();
     if (!now || now.stage !== 'counter' || !cuff) return undefined;
-    return weakPointAt(cuff, this.timeMs);
+    return cuff;
   }
 
   /**
