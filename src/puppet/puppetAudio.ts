@@ -153,8 +153,12 @@ export class PuppetAudio {
     this.playActionCue(cue);
   }
 
+  public playSweepCue(cue: 'strain' | 'slash'): void {
+    this.playActionCue(cue);
+  }
+
   private playActionCue(cue: 'pull' | 'chip' | 'collapse' | 'impact' | 'resolve' | 'body' | 'release'
-    | 'windup' | 'flick' | 'window'): void {
+    | 'windup' | 'flick' | 'window' | 'strain' | 'slash'): void {
     const ctx = this.ensureCtx();
     if (!ctx || !this.master) return;
     const tones = {
@@ -168,6 +172,8 @@ export class PuppetAudio {
       windup: [638, 414, 0.23, 0.075],
       flick: [436, 117, 0.185, 0.13],
       window: [1080, 882, 0.095, 0.069],
+      strain: [153, 296, 0.38, 0.10],
+      slash: [880, 95, 0.22, 0.14],
     } as const;
     const [from, to, length, volume] = tones[cue];
     const now = ctx.currentTime;

@@ -30,6 +30,7 @@ import {
   applyParryReflect,
   applyPuppetDamage,
   puppetSweepTiming,
+  puppetSweepPose,
   applyPuppetShot,
   applySpiderwebShot,
   createPuppetBoss,
@@ -70,6 +71,12 @@ const lanternArt = {
   release: { origin: [0.49, 0.973], hand: [0.757, 0.205], light: [0.843, 0.185] },
 } as const;
 type LanternGesture = { side: -1 | 1; at: number; release: number; cyan: boolean };
+type SweepCast = { born: number; side: -1 | 1; thread: ThreadId; from?: { x: number; y: number } };
+const sweepArt = {
+  pull: { shoulder: [0.66, 0.178], wrist: [0.615, 0.213] },
+  slash: { shoulder: [0.615, 0.228], wrist: [0.483, 0.41] },
+} as const;
+const sweepOrigin = [0.49, 0.973] as const;
 
 interface LanternProjectile {
   kind: 'red' | 'cyanParry' | 'butterfly';
@@ -155,7 +162,8 @@ class PuppetStageScene extends Phaser.Scene {
   private hitStopUntil = 0;
   private battleElapsed = 0;
   private turnUntil = 0;
-  private sweep?: { born: number; side: -1 | 1; thread: ThreadId };
+  private sweep?: SweepCast;
+  private sweepExit?: SweepCast & { brokenAt?: number };
   private lastClock = 0;
   private muted = false;
 
@@ -263,6 +271,8 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   preload() {
+    this.load.image('sweep-art-pull', 'assets/puppet/maiden-shoulder-pull.webp');
+    this.load.image('sweep-art-slash', 'assets/puppet/maiden-shoulder-slash.webp');
     this.load.image('lantern-art-lift', 'assets/puppet/maiden-lantern-lift.webp');
     this.load.image('lantern-art-release', 'assets/puppet/maiden-lantern-release.webp');
     if (this.useStitchArt) {
@@ -555,6 +565,7 @@ class PuppetStageScene extends Phaser.Scene {
     this.silkLeadUntil = 0;
     this.turnUntil = 0;
     this.sweep = undefined;
+    this.sweepExit = undefined;
     const oldNext = document.getElementById('next-chapter');
     if (oldNext) oldNext.hidden = true;
     this.attackCueUntil = 0;
@@ -709,6 +720,10 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private threadBottomPos(t: PuppetThread) {
+    const sweep = this.sweepMotion(this.lastClock);
+    if (sweep && t.id.startsWith(sweep.cast.side === -1 ? 'left' : 'right')) {
+      return this.sweepAnchor(t, sweep);
+    }
     const blend = this.poseBlend();
     const isWrist = t.id === 'leftWrist' || t.id === 'rightWrist';
     if (!isWrist || !this.castKind) return this.posePoint(t.anchorDx, t.anchorDy);
@@ -796,13 +811,56 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private castProgress() {
-    if (this.stitchPose || this.castKind === 'lantern') return 0;
+    if (this.stitchPose || this.sweep || this.sweepExit || this.castKind === 'lantern') return 0;
     if (this.lastClock >= this.castAnimUntil) return 0;
     return Math.sin(((this.lastClock - this.castAnimStart) / Math.max(1, this.castAnimUntil - this.castAnimStart)) * Math.PI);
   }
 
   private poseBlend() {
     return this.castKind ? Math.min(1, this.castProgress() * 1.8) : 0;
+  }
+
+  private sweepMotion(now: number) {
+    const cast = this.sweep ?? this.sweepExit;
+    if (!cast) return;
+    const pose = puppetSweepPose(now - cast.born, this.sweepExit?.brokenAt);
+    if (pose.pull + pose.slash + pose.drop <= 0) return;
+    return { cast, pose, authored: cast.side === 1
+      && this.textures.exists('sweep-art-pull') && this.textures.exists('sweep-art-slash') };
+  }
+
+  private sweepOffsets(cast: SweepCast, pose: ReturnType<typeof puppetSweepPose>) {
+    const side = cast.side === -1 ? 'left' : 'right';
+    const cutSide = cast.side;
+    return this.boss.threads.filter(({ id }) => id.startsWith(side)).map((t) => {
+      const shoulder = t.id === cast.thread;
+      return {
+        id: t.id,
+        x: t.anchorDx * bossArt.width / (573 * 0.72),
+        y: t.anchorDy * bossArt.height / (768 * 0.72),
+        dx: cutSide * (pose.pull * (shoulder ? 16 : 33) - pose.slash * (shoulder ? 11 : 69)),
+        dy: -pose.pull * (shoulder ? 34 : 50) + pose.slash * (shoulder ? 12 : 28) + pose.drop * (shoulder ? 20 : 43),
+      };
+    });
+  }
+
+  private sweepAnchor(thread: PuppetThread, motion: NonNullable<ReturnType<PuppetStageScene['sweepMotion']>>) {
+    const base = this.posePoint(thread.anchorDx, thread.anchorDy);
+    const offset = this.sweepOffsets(motion.cast, motion.pose).find(({ id }) => id === thread.id);
+    if (offset && this.game.renderer.type === Phaser.WEBGL) {
+      base.x += offset.dx;
+      base.y += offset.dy;
+    }
+    if (motion.authored) {
+      const kind = thread.id === motion.cast.thread ? 'shoulder' : 'wrist';
+      for (const key of ['pull', 'slash'] as const) {
+        const [u, v] = sweepArt[key][kind];
+        const alpha = motion.pose[key] * this.hitArtMotion * (1 - motion.pose.drop * 0.55);
+        base.x = Phaser.Math.Linear(base.x, this.bossCenterX + (u - sweepOrigin[0]) * bossArt.width, alpha);
+        base.y = Phaser.Math.Linear(base.y, this.bossCenterY + (0.5 + v - sweepOrigin[1]) * bossArt.height, alpha);
+      }
+    }
+    return base;
   }
 
   private lanternPose(side: -1 | 1, at: number) {
@@ -978,7 +1036,8 @@ class PuppetStageScene extends Phaser.Scene {
       + Math.sin(now * 0.002) * 7 - recoil * 8 + (staggered ? 10 : 0);
     const flinch = this.stitchFlinch;
     const wristDrop = flinch ? flinch.side * Math.max(0, 1 - (now - flinch.at) / 240) * 0.11 : 0;
-    this.bossDrawTilt = this.boss.tiltRad + recoil * 0.075 + wristDrop;
+    const sweep = this.sweepMotion(now);
+    this.bossDrawTilt = this.boss.tiltRad + recoil * 0.075 + wristDrop + (sweep ? sweep.cast.side * sweep.pose.drop * 0.095 : 0);
 
     const castProgress = this.castProgress();
     const tint = now < this.bossFlashUntil ? 0xdbcaff : undefined;
@@ -1000,7 +1059,8 @@ class PuppetStageScene extends Phaser.Scene {
       staggered,
       phase: this.boss.phase,
       jiggle: jiggleOffset,
-      wrists: this.stitchPose ? [this.stitchWrist(-1), this.stitchWrist(1)]
+      wrists: sweep ? this.sweepOffsets(sweep.cast, sweep.pose)
+        : this.stitchPose ? [this.stitchWrist(-1), this.stitchWrist(1)]
         : this.castKind === 'lantern' ? [this.lanternWrist(-1, now), this.lanternWrist(1, now)] : undefined,
     });
     this.drawAttackPose(castProgress, tint, this.hitArtMotion);
@@ -1124,6 +1184,23 @@ class PuppetStageScene extends Phaser.Scene {
   private drawAttackPose(progress: number, tint: number | undefined, hitArtMotion: number) {
     this.stitchOverlay.setVisible(false);
     this.stitchPushRig?.setAlpha(0);
+    const sweep = this.sweepMotion(this.lastClock);
+    if (sweep) {
+      let opacity = 0;
+      for (const [key, sprite] of [['pull', this.attackPose], ['slash', this.stitchOverlay]] as const) {
+        const alpha = sweep.authored ? sweep.pose[key] * hitArtMotion * (1 - sweep.pose.drop * 0.55) : 0;
+        sprite.setVisible(alpha > 0);
+        if (alpha <= 0) continue;
+        sprite.setTexture('sweep-art-' + key).setOrigin(...sweepOrigin)
+          .setPosition(this.bossCenterX, this.bossCenterY + bossArt.height / 2)
+          .setDisplaySize(bossArt.width, bossArt.height).setRotation(0).setFlipX(false).setAlpha(alpha);
+        if (tint !== undefined) sprite.setTint(tint);
+        else sprite.clearTint();
+        opacity += alpha;
+      }
+      this.rig.setAlpha(1 - Math.min(1, opacity));
+      return;
+    }
     if (this.castKind === 'lantern') {
       const { pose, authored } = this.lanternPose(1, this.lastClock);
       let opacity = 0;
@@ -1354,7 +1431,8 @@ class PuppetStageScene extends Phaser.Scene {
 
     if (outcome.brokenThreadIds?.length) {
       this.stats.snaps += outcome.brokenThreadIds.length;
-      if (this.sweep && outcome.brokenThreadIds.includes(this.sweep.thread)) this.cancelSweep(now);
+      if (this.sweep && now - this.sweep.born < puppetSweepTiming.impactMs
+        && outcome.brokenThreadIds.includes(this.sweep.thread)) this.cancelSweep(now);
       this.audio.playThreadSnap();
       this.paperImpact(x, y, 'snap', now);
       this.dom.stance.textContent = outcome.triggeredStagger
@@ -1381,6 +1459,7 @@ class PuppetStageScene extends Phaser.Scene {
   private enterPhase2(now: number) {
     this.stitchPose = undefined;
     this.sweep = undefined;
+    this.sweepExit = undefined;
     this.silkLeadUntil = 0;
     this.clearProjectiles();
     this.stitchNets = [];
@@ -1403,6 +1482,7 @@ class PuppetStageScene extends Phaser.Scene {
 
   private startAttack(now: number) {
     this.stitchPose = undefined;
+    this.sweepExit = undefined;
     this.lanternGestures = [];
     const phase = this.boss.phase;
     const index = this.attackIndex++;
@@ -1432,7 +1512,7 @@ class PuppetStageScene extends Phaser.Scene {
       this.castKind = 'stitch';
       this.castAnimStart = now;
       this.castAnimUntil = now + puppetSweepTiming.impactMs;
-      this.audio.playStitchCue('pull');
+      this.audio.playSweepCue('strain');
       this.showAttackCue('勒肩掃線 · 射斷發亮肩線或格擋', now, puppetSweepTiming.impactMs);
       return;
     }
@@ -1882,6 +1962,9 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private cancelSweep(now: number) {
+    const sweep = this.sweep;
+    if (!sweep) return;
+    this.sweepExit = { ...sweep, brokenAt: now - sweep.born };
     this.stats.sweeps++;
     this.sweep = undefined;
     this.castAnimUntil = now;
@@ -1895,27 +1978,21 @@ class PuppetStageScene extends Phaser.Scene {
     const sweep = this.sweep;
     if (!sweep) return;
     const thread = this.boss.threads.find((item) => item.id === sweep.thread);
-    if (!thread || thread.hp <= 0) {
+    const elapsed = now - sweep.born;
+    if ((!thread || thread.hp <= 0) && elapsed < puppetSweepTiming.impactMs) {
       this.cancelSweep(now);
       return;
     }
-    const elapsed = now - sweep.born;
-    const hand = this.threadBottomPos(thread);
     if (elapsed >= puppetSweepTiming.formMs) {
-      const reach = Phaser.Math.Clamp((elapsed - puppetSweepTiming.formMs)
-        / (puppetSweepTiming.impactMs - puppetSweepTiming.formMs), 0, 1);
-      for (let fold = 0; fold < 7; fold++) {
-        const fan = fold / 6;
-        const x = Phaser.Math.Linear(hand.x, W / 2 + sweep.side * (310 - 620 * fan), reach);
-        const y = Phaser.Math.Linear(hand.y, H * 0.75 - Math.sin(Math.PI * fan) * 44, reach);
-        const span = 18 + reach * 24;
-        this.fxFront.fillStyle(fold % 2 ? 0x633e72 : 0xa37eab, 0.35 + reach * 0.59)
-          .fillTriangle(x - span, y - 13, x + span, y + 5, x - sweep.side * span, y + 26 + reach * 18);
-        this.fxFront.fillStyle(0xe9bf91, 0.4 + reach * 0.44)
-          .fillTriangle(x - span, y - 13, x + span, y + 5, x - span + 7, y - 8);
+      if (!sweep.from) {
+        const wrist = this.boss.threads[sweep.side === -1 ? 2 : 3];
+        sweep.from = this.threadBottomPos(wrist);
+        this.audio.playSweepCue('slash');
       }
+      this.drawSweepBlade(sweep.from, sweep.side, elapsed);
     }
     if (elapsed < puppetSweepTiming.impactMs) return;
+    this.sweepExit = sweep;
     this.sweep = undefined;
     this.nextAttackAt = now + puppetSweepTiming.recoveryMs;
     const guard = guardQuality(this.inputState.warding, realMs - this.inputState.guardPressedAt);
@@ -1932,6 +2009,30 @@ class PuppetStageScene extends Phaser.Scene {
       if (guard === 'perfect') this.stats.perfectGuards++;
       this.sfx.play('blocked');
       this.lastGuardAt = now;
+    }
+  }
+
+  private drawSweepBlade(from: { x: number; y: number }, side: -1 | 1, elapsed: number) {
+    const fly = Math.min(1, (elapsed - puppetSweepTiming.formMs) / (puppetSweepTiming.impactMs - puppetSweepTiming.formMs));
+    const angle = -side * Math.PI / 7;
+    for (let fold = 7; fold >= 0; fold--) {
+      const t = Math.max(0, fly - fold * 0.038);
+      if (t === 0 && fold > 0) continue;
+      const reach = t * t;
+      const x = Phaser.Math.Linear(from.x, W / 2 - side * 205, reach)
+        + side * Math.sin(Math.PI * t) * 135;
+      const y = Phaser.Math.Linear(from.y, H * 0.73, reach) - Math.sin(Math.PI * t) * 34;
+      const length = (24 + t ** 3 * 102) * (1 - fold * 0.056);
+      const width = (6 + t ** 2 * 20) * (1 - fold * 0.07);
+      const dx = Math.cos(angle) * length;
+      const dy = Math.sin(angle) * length;
+      const shade = 1 - fold * 0.07;
+      this.fxFront.fillStyle(0x2e101b, shade)
+        .fillTriangle(x - dx, y - dy + width, x + dx, y + dy, x - dx * 0.38, y - dy * 0.38 - width);
+      this.fxFront.fillStyle(fold % 2 === 0 ? 0x9c3045 : 0xbb4b50, shade)
+        .fillTriangle(x - dx, y - dy + width * 0.24, x + dx, y + dy, x - dx * 0.38, y - dy * 0.38 - width);
+      this.fxFront.fillStyle(0xf1bd89, shade * 0.78)
+        .fillTriangle(x - dx, y - dy + width * 0.24, x + dx, y + dy, x + dx * 0.32, y + dy * 0.32 - 1.5);
     }
   }
 

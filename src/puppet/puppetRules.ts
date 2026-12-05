@@ -127,7 +127,31 @@ export function workshopParadePoint(index: number, elapsed: number) {
   };
 }
 
-export const puppetSweepTiming = { formMs: 600, impactMs: 1250, breakMs: 1800, recoveryMs: 950 } as const;
+export const puppetSweepTiming = {
+  formMs: 600,
+  impactMs: 1250,
+  breakMs: 1800,
+  recoveryMs: 950,
+  recoilMs: 270,
+} as const;
+
+export function puppetSweepPose(elapsed: number, brokenAt?: number) {
+  const ease = (p: number) => {
+    const t = Math.max(0, Math.min(1, p));
+    return t * t * (3 - 2 * t);
+  };
+  const at = brokenAt ?? elapsed;
+  const raised = ease(at / 410);
+  const slashed = ease((at - puppetSweepTiming.formMs + 85) / 170);
+  const recoverAt = brokenAt ?? puppetSweepTiming.impactMs;
+  const fade = 1 - ease((elapsed - recoverAt) / puppetSweepTiming.recoilMs);
+  const drop = brokenAt === undefined || fade <= 0 ? 0 : Math.sin(Math.PI * (1 - fade));
+  return {
+    pull: raised * (1 - slashed) * fade,
+    slash: slashed * fade,
+    drop,
+  };
+}
 
 export const stitchTiming = {
   leadMs: 450,

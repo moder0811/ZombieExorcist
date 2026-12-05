@@ -11,6 +11,8 @@ import {
   puppetAttackTiming,
   puppetLanternTrajectory,
   puppetLanternGesture,
+  puppetSweepPose,
+  puppetSweepTiming,
   puppetChestZones,
   puppetTuning,
   refreshPuppetThreads,
@@ -69,6 +71,14 @@ describe('紙紮花娘出招節奏', () => {
     expect(workshopParadePoint(0, 2210)?.arrived).toBe(true);
     expect(workshopParadePoint(2, 2210)?.arrived).toBe(false);
     expect(workshopParadePoint(2, 3720)?.arrived).toBe(true);
+  });
+
+  it('肩線先拉肩再掃出，從實際斷線幀接卸力', () => {
+    expect(puppetSweepPose(480)).toEqual({ pull: 1, slash: 0, drop: 0 });
+    expect(puppetSweepPose(690)).toEqual({ pull: 0, slash: 1, drop: 0 });
+    expect(puppetSweepPose(480, 480)).toEqual(puppetSweepPose(480));
+    expect(puppetSweepPose(610, 480).drop).toBeGreaterThan(0.85);
+    expect(puppetSweepPose(480 + puppetSweepTiming.recoilMs, 480)).toEqual({ pull: 0, slash: 0, drop: 0 });
   });
 });
 
