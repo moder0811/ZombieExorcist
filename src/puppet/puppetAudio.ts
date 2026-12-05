@@ -3,6 +3,12 @@
 // 並提供「紅絲斷裂聲（高頻脆響）」、「青金靈燈彈反（清脆銅磬共鳴）」與「紙心魂印暴擊」音效。
 // 自學關鍵字：五聲音階（Pentatonic Scale）、Web Audio API、BiquadFilterNode、撥弦合成（Plucked String Envelope）。
 
+const voiceClips = [
+  'react-retort-01', 'react-retort-02', 'react-hit-80', 'react-hit-60', 'react-hit-35',
+  'cue-awaken', 'cue-parade',
+] as const;
+export type PuppetVoiceClip = typeof voiceClips[number];
+
 export class PuppetAudio {
   private ctx?: AudioContext;
   private master?: GainNode;
@@ -12,6 +18,49 @@ export class PuppetAudio {
   private line?: SpeechSynthesisUtterance;
   private bgmTimer?: number;
   private step = 0;
+  private voiceBuffers = new Map<PuppetVoiceClip, AudioBuffer>();
+  private voiceLoad?: Promise<unknown>;
+  private voice?: { source: AudioBufferSourceNode; gain: GainNode };
+
+  public loadVoices(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx || this.voiceLoad) return;
+    this.voiceLoad = Promise.allSettled(voiceClips.map(async (clip) => {
+      const response = await fetch(`audio/puppet/voice/${clip}.wav`);
+      if (!response.ok) return;
+      this.voiceBuffers.set(clip, await ctx.decodeAudioData(await response.arrayBuffer()));
+    }));
+  }
+
+  public stopVoice(): void {
+    if (!this.ctx || !this.voice) return;
+    const { source, gain } = this.voice;
+    const now = this.ctx.currentTime;
+    gain.gain.setTargetAtTime(0, now, 0.012);
+    source.stop(now + 0.045);
+    this.voice = undefined;
+  }
+
+  public playVoice(clip: PuppetVoiceClip, priority = false): boolean {
+    if (this.muted || this.paused || !this.ctx || !this.master) return false;
+    const buffer = this.voiceBuffers.get(clip);
+    if (!buffer || (!priority && (this.voice || this.line))) return false;
+    this.stopVoice();
+    if (priority && this.line) window.speechSynthesis.cancel();
+    const source = this.ctx.createBufferSource();
+    const gain = this.ctx.createGain();
+    source.buffer = buffer;
+    gain.gain.value = priority ? 0.65 : 0.32;
+    source.connect(gain).connect(this.master);
+    this.voice = { source, gain };
+    source.onended = () => {
+      if (this.voice?.source === source) this.voice = undefined;
+      source.disconnect();
+      gain.disconnect();
+    };
+    source.start();
+    return true;
+  }
 
   private ensureCtx(): AudioContext | undefined {
     if (this.ctx) {
@@ -32,6 +81,7 @@ export class PuppetAudio {
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted) this.stopVoice();
     if (muted && this.line) window.speechSynthesis.cancel();
     if (this.ctx && this.master) {
       this.master.gain.setTargetAtTime(muted ? 0 : 0.75, this.ctx.currentTime, 0.04);
@@ -150,6 +200,7 @@ export class PuppetAudio {
   }
 
   public playLanternCue(cue: 'windup' | 'flick' | 'window'): void {
+    this.stopVoice();
     this.playActionCue(cue);
   }
 

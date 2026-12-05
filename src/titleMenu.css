@@ -1,0 +1,78 @@
+:root {
+  color-scheme: dark;
+  font-family: "Microsoft JhengHei", "PingFang TC", sans-serif;
+  background: #100b10;
+  color: #faf0dc;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.title-menu {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: center;
+  min-height: 100svh;
+  overflow: hidden;
+  padding: clamp(24px, 8vw, 128px);
+  background: #100b10 url('/art/mortuary.webp') center / cover no-repeat;
+}
+.title-menu::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, #110b13fa 5%, #110b13df 35%, #110b1350 62%, transparent 85%),
+    linear-gradient(0deg, #110b13b0, transparent 48%);
+}
+.title-character {
+  position: absolute;
+  z-index: -2;
+  inset: 3% 4% 0 auto;
+  width: min(57%, 800px);
+  height: 96%;
+  object-fit: contain;
+  object-position: center bottom;
+}
+.title-copy h1 {
+  font: 800 clamp(40px, 8vw, 118px)/1.03 "Noto Serif TC", PMingLiU, serif;
+  margin: 0 0 .55em;
+  letter-spacing: .07em;
+  text-shadow: 0 4px 20px #000;
+}
+nav { display: grid; gap: .65rem; }
+.title-copy nav { width: min(100%, 18rem); }
+button, nav a {
+  display: block;
+  padding: .8em 1em;
+  border: 1px solid #9d7e67;
+  background: #21151eea;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+nav a:hover, button:hover { border-color: #ffe4ae; background: #392431; }
+nav .primary { background: #e2bb7d; color: #201318; font-weight: bold; }
+nav .primary:hover { background: #f8d69e; }
+.primary span { float: right; }
+:focus-visible { outline: 2px solid #ffda9f; outline-offset: 3px; }
+dialog {
+  width: min(88vw, 30rem);
+  max-height: 85svh;
+  border: 1px solid #9d7e67;
+  background: #1d151e;
+  color: inherit;
+  padding: 1.5rem;
+}
+dialog::backdrop { background: #100913c9; }
+dialog h2 { margin-top: 0; }
+dialog p { line-height: 1.65; color: #eeded3; }
+dialog form { margin-top: 1rem; }
+.chapter-list span, .chapter-list strong { display: block; }
+.chapter-list span { color: #e7bb93; font-size: .82em; margin-bottom: .25em; }
+@media (orientation: portrait) {
+  .title-menu { align-items: end; padding-bottom: max(28px, env(safe-area-inset-bottom)); }
+  .title-menu::after { background: linear-gradient(0deg, #110b13 5%, #110b13ce 34%, transparent 78%); }
+  .title-character { inset: 0 0 auto; width: 100%; height: 74%; }
+}

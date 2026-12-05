@@ -357,3 +357,68 @@ body.in-nether #input-mode, body.in-nether #mute, body.in-nether #fullscreen { d
 .wheel-chip[data-element=thunder] { --tone: #c9a2ff; }
 .wheel-chip[data-element=wind] { --tone: #6fe3b4; }
 @media (prefers-reduced-motion: reduce) { .wheel-chip { transition: none; } }
+
+/* 三章入口共用版位。角色圖、環境與主色由各章提供。 */
+#panel.chapter-screen {
+  --chapter-accent: #eac799;
+  --chapter-dark: #1e1016;
+  --chapter-portrait: url('/art/ghost-bride.webp');
+  --chapter-scene: url('/art/mortuary.webp');
+  isolation: isolate;
+  padding: clamp(24px, 6vw, 96px);
+  background: var(--chapter-dark);
+}
+#panel.chapter-screen.puppet-title {
+  --chapter-accent: #ddc3fa;
+  --chapter-dark: #140d21;
+  --chapter-portrait: url('/assets/puppet/paper-maiden-phase1-full.webp');
+  --chapter-scene: url('/assets/puppet/puppet-stage-bg-v2.webp');
+}
+#panel.chapter-screen.yuki-title {
+  --chapter-accent: #baebff;
+  --chapter-dark: #091727;
+  --chapter-portrait: url('/assets/yuki/yuki-p1-idle.webp');
+}
+#panel.chapter-screen::before, #panel.chapter-screen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+#panel.chapter-screen::before {
+  background: var(--chapter-portrait) 82% bottom / auto 94% no-repeat,
+    var(--chapter-scene) center / cover no-repeat;
+}
+#panel.chapter-screen.yuki-title::before {
+  background: var(--chapter-portrait) 82% bottom / auto 94% no-repeat,
+    linear-gradient(#14365165, #1020349c), url('/art/mortuary.webp') center / cover no-repeat;
+}
+#panel.chapter-screen::after {
+  background: linear-gradient(90deg, var(--chapter-dark) 1%, #100c14ed 25%, #100c1488 48%, transparent 75%);
+}
+#panel.chapter-screen .panel-copy { width: min(48%, 520px); max-width: none; }
+#panel.chapter-screen h1 { font-size: clamp(30px, 5.4vw, 80px); line-height: 1.08; color: #fff5ec; }
+#panel.chapter-screen #description { line-height: 1.65; }
+#panel.chapter-screen .chapter { color: var(--chapter-accent); }
+.chapter-line, .chapter-tip { display: block; }
+.chapter-line { margin-bottom: .5em; color: #fff1ec; }
+.chapter-tip { color: #e0d4db; }
+.chapter-actions { display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; }
+#panel.chapter-screen #action { min-width: 10em; }
+#panel.chapter-screen #action, #panel.chapter-screen #challenge { margin: .35rem 0 0; }
+#panel.chapter-screen #action { background: var(--chapter-accent); color: #1b1020; }
+.chapter-home {
+  display: block;
+  width: max-content;
+  margin-top: 1rem;
+  color: #efd1af;
+  text-underline-offset: .22em;
+}
+#panel.chapter-screen #theme-preview { position: absolute; right: 2%; bottom: 3%; }
+@media (orientation: portrait) {
+  #panel.chapter-screen { padding: 20px 20px max(26px, env(safe-area-inset-bottom)); }
+  #panel.chapter-screen::before { background-position: center top, center; background-size: auto 77%, cover; }
+  #panel.chapter-screen.yuki-title::before { background-position: center top, center, center; background-size: auto 77%, cover, cover; }
+  #panel.chapter-screen::after { background: linear-gradient(0deg, var(--chapter-dark) 12%, #100c14e6 34%, transparent 72%); }
+  #panel.chapter-screen .panel-copy { width: min(100%, 440px); }
+}

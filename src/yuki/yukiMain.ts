@@ -1,3 +1,4 @@
+import { isGameMuted, saveGameMuted } from '../gamePreferences';
 // 《寒夜雪女：冰霜靈堂》第三關戰鬥主控台（100% 共用第一章／第二章玩家底座與觸控／HUD／大招框架）。
 import '../style.css';
 import Phaser from 'phaser';
@@ -284,6 +285,7 @@ class YukiStageScene extends Phaser.Scene {
       this.startBattle('challenge');
     };
     this.dom.mute.onclick = () => this.toggleMute();
+    if (isGameMuted()) this.toggleMute();
 
     this.resetTouch = connectTouchControls({
       aim: (dx, dy) => {
@@ -302,6 +304,7 @@ class YukiStageScene extends Phaser.Scene {
   private toggleMute() {
     this.muted = !this.muted;
     this.audio.setMuted(this.muted);
+    saveGameMuted(this.muted);
     this.dom.mute.setAttribute('aria-pressed', String(this.muted));
     this.dom.mute.textContent = this.muted ? '聲音關閉' : '聲音開啟';
   }
@@ -369,7 +372,7 @@ class YukiStageScene extends Phaser.Scene {
     this.audio.startBgm(() => this.boss.phase);
 
     this.setFightVisible(true);
-    this.dom.panel.classList.remove('yuki-title', 'win-panel', 'yuki-victory');
+    this.dom.panel.classList.remove('chapter-screen', 'puppet-title', 'yuki-title', 'win-panel', 'yuki-victory');
     this.dom.bossBar.max = this.boss.maxHp;
     this.dom.hpBar.max = this.maxPlayerHp;
     this.setTalisman('basic');

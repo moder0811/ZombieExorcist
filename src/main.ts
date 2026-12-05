@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { isGameMuted, saveGameMuted } from './gamePreferences';
 // 鬼新娘 Boss 戰的 Phaser 場景：把輸入、出招排程、受擊結算、繪製與音效模組接在一起。
 // 2026-12-03 拆分：出招表 → bossScript.ts、受擊結算 → playerHit.ts、按鍵狀態 → playerInput.ts、
 // HTML 介面 → hud.ts、魂燈與蓄力繪製 → lanternFx.ts、音效 → sfx.ts。本檔只保留場景流程與 Boss 本體相關的繪製。
@@ -444,10 +445,12 @@ class NightWatch extends Phaser.Scene {
     ui.mute.addEventListener('click', () => {
       this.sfx.muted = !this.sfx.muted;
       this.music.setMuted(this.sfx.muted);
+      saveGameMuted(this.sfx.muted);
       ui.mute.textContent = this.sfx.muted ? '聲音關閉' : '聲音開啟';
       ui.mute.setAttribute('aria-pressed', String(this.sfx.muted));
       ui.mute.blur();
     });
+    if (isGameMuted()) ui.mute.click();
   }
 
   /** 滑鼠事件。中鍵暫停；放開按鍵改聽 window，避免在畫布外放開時按鍵卡住。 */
@@ -607,6 +610,7 @@ class NightWatch extends Phaser.Scene {
   }
 
   private showPanel(mode: Mode, title: string, description: string, action: string) {
+    ui.panel.classList.remove('chapter-screen');
     this.mode = mode;
     if (mode === 'pause') this.music.pause();
     if (mode === 'loss') this.music.finish('loss');

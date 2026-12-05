@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"><meta name="theme-color" content="#091212"><title>天師鬥殭屍 · 陰婚夜宴</title></head>
+<body><main id="play" aria-label="天師鬥殭屍"><section id="stage">
+<section id="game" aria-label="陰婚喜堂"></section>
+<header id="boss-hud" class="fight combat-boss-hud" hidden><div class="boss-caption"><strong>鬼新娘</strong><span id="phase">一階</span></div><progress id="boss" max="2400" value="2400" aria-label="鬼新娘血量"></progress></header>
+<footer id="hud" class="fight" hidden>
+<div class="player"><span>護身符</span><progress id="ward" value="40" max="40" aria-label="護身符能量"></progress><span>氣血</span><progress id="hp" value="250" max="250" aria-label="氣血"></progress><span>咒力 <em id="spirit-val">40</em></span><progress id="spirit" value="40" max="100" aria-label="咒力"></progress></div>
+<div id="stance-wrap"><div id="element-pill">🔥 火符 [1/2/3]</div><div id="stance"></div></div>
+<div class="ammo"><span>鎮魂符</span><strong aria-label="無限">∞</strong></div>
+</footer>
+<div id="keys" class="fight" hidden>左鍵擲符 · 右鍵橫劍 · [1/2/3]或[Q]換符 · [E]五行五芒星陣 · Esc暫停</div>
+<section id="panel" class="chapter-screen bride-title"><div class="panel-copy">
+<p class="chapter">第一章 · 鬼新娘</p><h1 id="title">陰婚夜宴</h1>
+<p id="description"><span class="chapter-line">「喜堂的燈還亮著。你也來喝我的喜酒？」</span><span class="chapter-tip">引魂鈴亮起時連擊破咒，精準格擋可回復咒力。</span></p>
+<div class="chapter-actions"><button id="action" disabled>踏入喜堂</button><button id="challenge" type="button">挑戰模式 <small>氣血 150</small></button></div>
+<a id="next-chapter" href="puppet.html" hidden>前往第二章「紙偶夜行」</a>
+<button id="theme-preview" type="button">試聽章節配樂</button><button id="win-view" type="button" hidden>切換背面視角</button>
+<a class="chapter-home" href="index.html">返回主選單</a>
+</div></section>
+<button id="mute" type="button" aria-pressed="false">聲音開啟</button>
+<button id="input-mode" type="button" aria-pressed="false">螢幕操作</button>
+<button id="fullscreen" type="button" hidden>全螢幕</button>
+</section>
+<section id="touch-controls" class="fight" aria-label="螢幕操作" hidden>
+  <div id="touch-aim"><strong aria-hidden="true">⊕</strong><span>瞄準</span></div>
+  <!-- [舊代碼備查 2026-12-04] 舊版右側：兩排純文字圓鈕（換符／五行陣 一排、格擋／擲符 一排），直徑 44–64 px。
+       換掉原因：製作者反映太簡陋、大小位置不像業界手遊。新版改成以擲符為圓心的弧形拇指區，每顆按鈕有圖示（public/art/icons，Gemini 繪製）。 -->
+  <div class="touch-arc">
+    <button id="touch-fire" class="tbtn" type="button" aria-pressed="false" aria-label="擲符"><i class="ico" style="-webkit-mask-image:url(art/icons/fire.webp);mask-image:url(art/icons/fire.webp)"></i><small>擲符</small></button>
+    <button id="touch-guard" class="tbtn" type="button" aria-pressed="false" aria-label="格擋"><i class="ico" style="-webkit-mask-image:url(art/icons/guard.webp);mask-image:url(art/icons/guard.webp)"></i><small>格擋</small></button>
+    <button id="touch-element" class="tbtn" type="button" aria-label="換符"><i class="ico" style="-webkit-mask-image:url(art/icons/talisman-fire.webp);mask-image:url(art/icons/talisman-fire.webp)"></i><small>換符</small></button>
+    <button id="touch-ult" class="tbtn" type="button" disabled aria-label="五行陣"><i class="ico" style="-webkit-mask-image:url(art/icons/ult.webp);mask-image:url(art/icons/ult.webp)"></i><small>五行陣</small></button>
+  </div>
+  <button id="touch-pause" class="tbtn" type="button" aria-label="暫停"><i class="ico" style="-webkit-mask-image:url(art/icons/pause.webp);mask-image:url(art/icons/pause.webp)"></i></button>
+</section>
+<section id="rotate-hint" aria-label="請橫放手機" hidden><div class="rotate-card"><div class="rotate-phone" aria-hidden="true"></div><p class="rotate-title">請橫放手機遊玩</p><p class="rotate-note">橫向時畫面會鋪滿整個螢幕。手機鎖定了自動旋轉的話，先到控制中心解除。</p><button id="rotate-dismiss" type="button">繼續直向遊玩</button></div></section>
+<audio id="music-title" src="./audio/ghost-bride-title.wav" preload="none" loop></audio>
+<audio id="music-battle" src="./audio/ghost-bride-battle.wav" preload="none" loop></audio>
+</main><script type="module" src="/src/main.ts"></script></body></html>

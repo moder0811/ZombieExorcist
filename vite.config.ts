@@ -13,6 +13,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(__dirname, 'index.html'),
+        bride: resolve(__dirname, 'bride.html'),
         survivor: resolve(__dirname, 'survivor.html'),
         puppet: resolve(__dirname, 'puppet.html'),
         yuki: resolve(__dirname, 'yuki.html'),

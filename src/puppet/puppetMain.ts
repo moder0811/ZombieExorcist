@@ -1,3 +1,4 @@
+import { isGameMuted, saveGameMuted } from '../gamePreferences';
 // 《紙偶夜行：紙紮花娘》完整戰鬥主控台（對齊鬼新娘規格：HTML HUD 血條、底部觸控／鍵盤按鈕、Live Mesh 骨架動畫、五行五芒星大招與四種招式）。
 import '../style.css';
 import Phaser from 'phaser';
@@ -180,6 +181,7 @@ class PuppetStageScene extends Phaser.Scene {
   private readonly jiggle = createJiggle(11, 0.16, 21);
   private readonly rageMeter = createRageMeter();
   private paradeQueued = false;
+  private lastReactionAt = -Infinity;
   private parade?: { at: number; units: { hp: number; sprite: Phaser.GameObjects.Image }[] };
   private candles: { outer: Phaser.GameObjects.Image; core: Phaser.GameObjects.Image; flicker: CandleFlicker }[] = [];
 
@@ -196,6 +198,9 @@ class PuppetStageScene extends Phaser.Scene {
   private throwHand!: Phaser.GameObjects.Image;
   private attackCue!: Phaser.GameObjects.Text;
   private attackCueUntil = 0;
+  private reactionText!: Phaser.GameObjects.Text;
+  private reactionTextAt = -Infinity;
+  private reactionTextSide: -1 | 1 = 1;
   private swordRise = 0;
   private throwRise = 0;
   private lastThrowAt = -1000;
@@ -328,6 +333,11 @@ class PuppetStageScene extends Phaser.Scene {
       fontFamily: '"Microsoft JhengHei", sans-serif', fontSize: '25px', fontStyle: 'bold',
       color: '#f8edf9', stroke: '#170c22', strokeThickness: 6,
     }).setOrigin(0.5).setDepth(5).setVisible(false);
+    this.reactionText = this.add.text(0, 0, '', {
+      fontFamily: '"Yu Gothic", "Meiryo", "Microsoft JhengHei", sans-serif',
+      fontSize: '36px', fontStyle: 'bold', color: '#ffe4ab',
+      stroke: '#2a1428', strokeThickness: 8, resolution: 2,
+    }).setOrigin(0.5).setDepth(2.9).setVisible(false);
     this.feedback = new HitFeedback(this);
 
     // 畫布滑鼠與鍵盤事件
@@ -411,6 +421,7 @@ class PuppetStageScene extends Phaser.Scene {
     };
     document.getElementById('fullscreen')?.addEventListener('click', () => { void enterFullscreenLandscape(); });
     this.dom.mute.onclick = () => this.toggleMute();
+    if (isGameMuted()) this.toggleMute();
 
     // 開戰即顯示螢幕按鈕。玩家也可以在左上切回純鍵鼠畫面。
     const setScreenControls = (on: boolean) => {
@@ -495,6 +506,7 @@ class PuppetStageScene extends Phaser.Scene {
   private toggleMute() {
     this.muted = !this.muted;
     this.audio.setMuted(this.muted);
+    saveGameMuted(this.muted);
     this.dom.mute.textContent = this.muted ? '聲音關閉' : '聲音開啟';
     this.dom.mute.setAttribute('aria-pressed', String(this.muted));
   }
@@ -518,6 +530,7 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private setFightVisible(visible: boolean) {
+    if (!visible) this.reactionText.setVisible(false);
     this.dom.panel.hidden = visible;
     this.dom.bossHud.hidden = this.dom.hud.hidden = this.dom.keys.hidden = !visible;
     this.dom.touchControls.hidden = !visible || !this.dom.play.classList.contains('screen-controls');
@@ -589,10 +602,14 @@ class PuppetStageScene extends Phaser.Scene {
     this.attackIndex = 0;
     this.nextAttackAt = now + puppetAttackTiming.firstMs;
     this.audio.startBgm(() => this.boss.phase, true);
+    this.audio.stopVoice();
+    this.audio.loadVoices();
+    this.lastReactionAt = -Infinity;
+    this.reactionTextAt = -Infinity;
     this.audio.speak('你看那四條線……它們才是紙紮坊的主人。');
 
     this.setFightVisible(true);
-    this.dom.panel.classList.remove('puppet-title', 'win-panel', 'puppet-victory');
+    this.dom.panel.classList.remove('chapter-screen', 'puppet-title', 'win-panel', 'puppet-victory');
     this.dom.bossBar.max = this.boss.maxHp;
     this.dom.hpBar.max = this.maxPlayerHp;
     this.setTalisman('basic');
@@ -601,6 +618,7 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private showEnd(win: boolean) {
+    this.audio.stopVoice();
     this.stageState = win ? 'victory' : 'defeat';
     this.audio.stopBgm();
     this.inputState.reset();
@@ -1197,6 +1215,7 @@ class PuppetStageScene extends Phaser.Scene {
     this.drawLanternAftermath(now);
     this.feedback.draw(now);
 
+    this.drawReactionText(now);
     const aim = this.resolveAim(this.pointerX, this.pointerY);
     const origin = this.drawPlayerForeground(now);
     drawCombatSight(this.sightGfx, origin, { x: this.pointerX, y: this.pointerY }, aim.target, false, now - this.coreHitAt < 120, TALISMAN_SPECS[this.selectedTalisman].color);
@@ -1459,16 +1478,19 @@ class PuppetStageScene extends Phaser.Scene {
     if (aim.target === 'none') return;
 
     // 胸部彈簧晃動與惹怒百鬼夜行（對標鬼新娘 EN-01）
+    let retort = false;
     if (fanService) {
       const u = 0.5 + (x - this.bossCenterX) / bossArt.width;
       const v = 0.5 + (y - this.bossCenterY) / bossArt.height;
       if (inPuppetChest(u, v, this.boss.phase)) {
+        retort = aim.target === 'body';
         this.jiggle.impulse((x < this.bossCenterX ? 1 : -1) * 115, -210);
         if (this.rageMeter.hit(now, this.boss.phase, this.isCoreOpen()) === 'trigger') this.paradeQueued = true;
       }
     }
 
     const zone = aim.target === 'ribbon' ? 'thread' : aim.target === 'core' ? 'core' : 'body';
+    const beforeHp = this.boss.hp;
     const outcome = applyPuppetShot(this.boss, zone, element, now, aim.threadId);
     this.spirit = Math.min(this.maxSpirit, this.spirit + outcome.spiritGain);
     this.bursts.push({ x, y, born: now, duration: 340, element });
@@ -1498,10 +1520,28 @@ class PuppetStageScene extends Phaser.Scene {
       }
     }
     if (outcome.triggeredPhase2) this.enterPhase2(now);
+    else if (this.boss.hp > 0 && (retort || outcome.damageDealt > 0)) {
+      this.playHitReaction(beforeHp, retort, now);
+    }
     if (this.boss.hp <= 0) this.showEnd(true);
   }
 
+  private playHitReaction(beforeHp: number, retort: boolean, now: number) {
+    if (now - this.lastReactionAt < 1600 || this.paradeQueued || this.parade || this.sweep
+      || this.stitchNets.length || this.silkLeadUntil || this.silkCocoons.length
+      || this.projectiles.some((projectile) => projectile.kind !== 'butterfly')) return;
+
+    const threshold = ([35, 60, 80] as const).find((percent) => {
+      const hp = puppetTuning.maxBossHp * percent / 100;
+      return beforeHp > hp && this.boss.hp <= hp;
+    });
+    const clip = threshold ? `react-hit-${threshold}` as const
+      : retort ? (Math.random() < 0.5 ? 'react-retort-01' : 'react-retort-02') : undefined;
+    if (clip && this.audio.playVoice(clip)) this.lastReactionAt = now;
+  }
+
   private enterPhase2(now: number) {
+    this.reactionTextAt = -Infinity;
     this.stitchPose = undefined;
     this.sweep = undefined;
     this.sweepExit = undefined;
@@ -1522,10 +1562,15 @@ class PuppetStageScene extends Phaser.Scene {
     this.castAnimUntil = now + 850;
     this.dom.stance.textContent = '【二階覺醒】她開始操縱場上的絲線 · 破網露出紙心';
     this.showAttackCue('線斷了……誰才是做紙偶的人？', now, puppetAttackTiming.phaseTurnMs);
-    this.audio.speak('線斷了，才好教你看看，誰才是做紙偶的人。');
+    if (!this.audio.playVoice('cue-awaken', true)) {
+      this.audio.stopVoice();
+      this.audio.speak('線斷了，才好教你看看，誰才是做紙偶的人。');
+    }
   }
 
   private startAttack(now: number) {
+    this.reactionTextAt = -Infinity;
+    this.audio.stopVoice();
     this.stitchPose = undefined;
     this.sweepExit = undefined;
     this.lanternGestures = [];
@@ -1615,6 +1660,7 @@ class PuppetStageScene extends Phaser.Scene {
   }
 
   private startParade(now: number) {
+    this.reactionTextAt = -Infinity;
     this.paradeQueued = false;
     this.parade = {
       at: this.battleElapsed,
@@ -1625,7 +1671,10 @@ class PuppetStageScene extends Phaser.Scene {
     };
     this.audio.duckScore(0.34);
     this.audio.playStitchCue('collapse');
-    this.audio.speak('紙坊聽令。把這道士送回去。');
+    if (!this.audio.playVoice('cue-parade', true)) {
+      this.audio.stopVoice();
+      this.audio.speak('紙坊聽令。把這道士送回去。');
+    }
     this.showAttackCue('紙坊百鬼夜行', now, 1500);
     this.dom.stance.textContent = '紙坊百鬼夜行 · 剪紙面具先行，紙獅需要兩符';
   }
@@ -1670,6 +1719,28 @@ class PuppetStageScene extends Phaser.Scene {
   private showAttackCue(text: string, now: number, duration: number) {
     this.attackCueUntil = now + duration;
     this.attackCue.setText(text).setVisible(true);
+  }
+
+  private showReactionText(text: 'プツッ' | 'バキッ', side: -1 | 1, now: number) {
+    this.reactionTextAt = now;
+    this.reactionTextSide = side;
+    this.reactionText.setText(text).setRotation(side * 0.15)
+      .setColor(text === 'プツッ' ? '#ffe4ab' : '#efccff');
+  }
+
+  private drawReactionText(now: number) {
+    const elapsed = now - this.reactionTextAt;
+    if (elapsed >= 500 || this.ultActive) {
+      this.reactionText.setVisible(false);
+      return;
+    }
+    const side = this.reactionTextSide;
+    const x = this.bossCenterX + side * (158 + elapsed * 0.042);
+    const y = this.bossCenterY - 102 - elapsed * 0.058;
+    const nearSight = Math.abs(x - this.pointerX) < 88 && Math.abs(y - this.pointerY) < 48;
+    const alpha = Math.min(1, (500 - elapsed) / 165);
+    const scale = 1 + 0.13 * Math.max(0, 1 - elapsed / 100);
+    this.reactionText.setVisible(!nearSight).setPosition(x, y).setAlpha(alpha).setScale(scale);
   }
 
   private drawAwakenedAura(now: number, cast: number) {
@@ -2034,6 +2105,7 @@ class PuppetStageScene extends Phaser.Scene {
     this.nextAttackAt = Math.max(this.boss.staggerUntil, now + puppetSweepTiming.breakMs);
     this.boss.staggerUntil = this.nextAttackAt;
     this.sfx.play('interrupt');
+    this.showReactionText('プツッ', sweep.side, now);
     this.showAttackCue('肩線已斷 · 紙心露出', now, puppetSweepTiming.breakMs);
   }
 
@@ -2143,6 +2215,7 @@ class PuppetStageScene extends Phaser.Scene {
       this.boss.staggerUntil = now + 2400;
       this.bossRecoilAt = now;
       this.sfx.play('interrupt');
+      this.showReactionText('バキッ', 1, now);
       this.showAttackCue('絲繭全破 · 攻擊紙心', now, 2400);
       this.dom.stance.textContent = '百絲縛魂全破！花娘陷入短暫硬直！';
     } else {

@@ -1,32 +1,40 @@
 <!doctype html>
-<html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"><meta name="theme-color" content="#091212"><title>天師鬥殭屍 · 陰婚夜宴</title></head>
-<body><main id="play" aria-label="天師鬥殭屍"><section id="stage">
-<section id="game" aria-label="陰婚喜堂"></section>
-<header id="boss-hud" class="fight combat-boss-hud" hidden><div class="boss-caption"><strong>鬼新娘</strong><span id="phase">一階</span></div><progress id="boss" max="2400" value="2400" aria-label="鬼新娘血量"></progress></header>
-<footer id="hud" class="fight" hidden>
-<div class="player"><span>護身符</span><progress id="ward" value="40" max="40" aria-label="護身符能量"></progress><span>氣血</span><progress id="hp" value="250" max="250" aria-label="氣血"></progress><span>咒力 <em id="spirit-val">40</em></span><progress id="spirit" value="40" max="100" aria-label="咒力"></progress></div>
-<div id="stance-wrap"><div id="element-pill">🔥 火符 [1/2/3]</div><div id="stance"></div></div>
-<div class="ammo"><span>鎮魂符</span><strong aria-label="無限">∞</strong></div>
-</footer>
-<div id="keys" class="fight" hidden>左鍵擲符 · 右鍵橫劍 · [1/2/3]或[Q]換符 · [E]五行五芒星陣 · Esc暫停</div>
-<section id="panel"><div class="panel-copy"><p class="chapter">第一夜　｜　陰婚夜宴</p><h1 id="title">天師鬥殭屍</h1><p id="description">紅蓋頭一掀，引魂鈴就響了。<br>亮圈出現時，連續打中引魂鈴破咒；精準格擋回咒力，集滿 80 按 [E] 畫五芒星大陣。</p><a id="next-chapter" href="puppet.html" hidden>前往第二章「紙偶夜行」</a><button id="action" disabled>踏入喜堂 <span aria-hidden="true">↗</span></button><button id="challenge" type="button">挑戰模式 <small>氣血 150</small></button><button id="theme-preview" type="button">試聽首頁配樂</button><button id="win-view" type="button" hidden>切換背面視角</button><p class="controls">滑鼠瞄準　·　鍵盤操作</p></div></section>
-<button id="mute" type="button" aria-pressed="false">聲音開啟</button>
-<button id="input-mode" type="button" aria-pressed="false">螢幕操作</button>
-<button id="fullscreen" type="button" hidden>全螢幕</button>
-</section>
-<section id="touch-controls" class="fight" aria-label="螢幕操作" hidden>
-  <div id="touch-aim"><strong aria-hidden="true">⊕</strong><span>瞄準</span></div>
-  <!-- [舊代碼備查 2026-12-04] 舊版右側：兩排純文字圓鈕（換符／五行陣 一排、格擋／擲符 一排），直徑 44–64 px。
-       換掉原因：製作者反映太簡陋、大小位置不像業界手遊。新版改成以擲符為圓心的弧形拇指區，每顆按鈕有圖示（public/art/icons，Gemini 繪製）。 -->
-  <div class="touch-arc">
-    <button id="touch-fire" class="tbtn" type="button" aria-pressed="false" aria-label="擲符"><i class="ico" style="-webkit-mask-image:url(art/icons/fire.webp);mask-image:url(art/icons/fire.webp)"></i><small>擲符</small></button>
-    <button id="touch-guard" class="tbtn" type="button" aria-pressed="false" aria-label="格擋"><i class="ico" style="-webkit-mask-image:url(art/icons/guard.webp);mask-image:url(art/icons/guard.webp)"></i><small>格擋</small></button>
-    <button id="touch-element" class="tbtn" type="button" aria-label="換符"><i class="ico" style="-webkit-mask-image:url(art/icons/talisman-fire.webp);mask-image:url(art/icons/talisman-fire.webp)"></i><small>換符</small></button>
-    <button id="touch-ult" class="tbtn" type="button" disabled aria-label="五行陣"><i class="ico" style="-webkit-mask-image:url(art/icons/ult.webp);mask-image:url(art/icons/ult.webp)"></i><small>五行陣</small></button>
-  </div>
-  <button id="touch-pause" class="tbtn" type="button" aria-label="暫停"><i class="ico" style="-webkit-mask-image:url(art/icons/pause.webp);mask-image:url(art/icons/pause.webp)"></i></button>
-</section>
-<section id="rotate-hint" aria-label="請橫放手機" hidden><div class="rotate-card"><div class="rotate-phone" aria-hidden="true"></div><p class="rotate-title">請橫放手機遊玩</p><p class="rotate-note">橫向時畫面會鋪滿整個螢幕。手機鎖定了自動旋轉的話，先到控制中心解除。</p><button id="rotate-dismiss" type="button">繼續直向遊玩</button></div></section>
-<audio id="music-title" src="./audio/ghost-bride-title.wav" preload="none" loop></audio>
-<audio id="music-battle" src="./audio/ghost-bride-battle.wav" preload="none" loop></audio>
-</main><script type="module" src="/src/main.ts"></script></body></html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#100b10">
+  <title>天師鬥殭屍</title>
+</head>
+<body class="title-screen">
+  <main class="title-menu">
+    <img class="title-character" src="./art/ghost-bride.webp" alt="">
+    <div class="title-copy">
+      <h1>天師鬥殭屍</h1>
+      <nav aria-label="主選單">
+        <a class="primary" href="bride.html">開始遊戲 <span aria-hidden="true">↗</span></a>
+        <button type="button" data-dialog="chapters">選擇章節</button>
+        <button type="button" data-dialog="settings">設定</button>
+      </nav>
+    </div>
+  </main>
+  <dialog id="chapters" aria-labelledby="chapters-title">
+    <h2 id="chapters-title">選擇章節</h2>
+    <nav class="chapter-list" aria-label="章節清單">
+      <a href="bride.html"><span>第一章 · 鬼新娘</span><strong>陰婚夜宴</strong></a>
+      <a href="puppet.html"><span>第二章 · 紙紮花娘</span><strong>紙偶夜行</strong></a>
+      <a href="yuki.html"><span>第三章 · 寒夜雪女</span><strong>寒夜雪女</strong></a>
+    </nav>
+    <form method="dialog"><button>返回</button></form>
+  </dialog>
+  <dialog id="settings" aria-labelledby="settings-title">
+    <h2 id="settings-title">設定</h2>
+    <label><input id="sound" type="checkbox"> 開啟遊戲聲音</label>
+    <h3>操作</h3>
+    <p>滑鼠左鍵擲符、右鍵格擋，Q 換符、E 發動五行陣、Esc 暫停。</p>
+    <p>觸控裝置可用左側瞄準盤與右側操作鈕。</p>
+    <form method="dialog"><button>返回</button></form>
+  </dialog>
+  <script type="module" src="/src/titleMenu.ts"></script>
+</body>
+</html>
